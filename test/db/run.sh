@@ -1,0 +1,45 @@
+#!/bin/bash
+# Local check of schema + RLS + demo data + UI mapping/render (needs local PostgreSQL 16, run as root).
+# Usage: bash test/db/run.sh
+set -e
+cd "$(dirname "$0")/../.."
+ROOT=$(pwd); TMP=$(mktemp -d); chmod 755 "$TMP"
+cp test/db/*.sql supabase/*.sql "$TMP"/; chmod a+r "$TMP"/*
+PSQL="su postgres -c"
+pg_ctlcluster 16 main start 2>/dev/null || true
+$PSQL "psql -q -c 'drop database if exists fd_test' -c 'create database fd_test'" >/dev/null
+for f in supabase_shim 001_schema seed_local 003_demo_data 003_demo_data; do
+  $PSQL "psql -q -v ON_ERROR_STOP=1 -d fd_test -f $TMP/$f.sql" >/dev/null 2>"$TMP/err" || { cat "$TMP/err"; exit 1; }
+done
+echo "✓ schéma, seed a ukážkové dáta (2× – skript je opakovateľný)"
+# uninvited e-mail must fail
+if $PSQL "psql -q -d fd_test -c \"insert into auth.users (email) values ('cudzi@example.com')\"" 2>/dev/null; then echo "✗ nepozvaný e-mail prešiel"; exit 1; fi
+echo "✓ nepozvaný e-mail sa nezaregistruje"
+dump() { # $1 email → JSON of what the app loads under RLS
+  local uid; uid=$($PSQL "psql -At -d fd_test -c \"select id from public.profiles where email='$1'\"")
+  $PSQL "psql -At -d fd_test" <<SQL | awk '/^\{"me"/{f=1} /^ROLLBACK/{f=0} f'
+begin; set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"$uid","role":"authenticated"}', true) \g /dev/null
+select json_build_object('me', '$uid',
+ 'profiles', (select coalesce(json_agg(x),'[]') from (select id,email,display_name,color from public.profiles) x),
+ 'projects', (select coalesce(json_agg(x),'[]') from (select id,name,key_prefix from public.projects order by created_at) x),
+ 'components', (select coalesce(json_agg(x),'[]') from (select id,project_id,name,sort from public.components order by sort) x),
+ 'topics', (select coalesce(json_agg(x),'[]') from (select id,project_id,component_id,name,founder_id,created_at from public.topics order by created_at) x),
+ 'members', (select coalesce(json_agg(x),'[]') from (select topic_id,user_id,added_at from public.topic_members) x),
+ 'tasks', (select coalesce(json_agg(x),'[]') from (select * from public.tasks) x),
+ 'messages', (select coalesce(json_agg(x),'[]') from (select id,topic_id,task_id,ref_task_id,author_id,kind,body,meta,created_at from public.messages order by created_at) x),
+ 'notifications', (select coalesce(json_agg(x),'[]') from (select * from public.notifications order by created_at desc) x));
+rollback;
+SQL
+}
+dump admin@example.com > "$TMP/admin.json"; dump tester@example.com > "$TMP/tester.json"
+for t in topics messages project_invites; do
+  if $PSQL "psql -q -d fd_test -c 'set role anon; select 1 from public.$t limit 1'" >/dev/null 2>&1; then echo "✗ anon číta $t"; exit 1; fi
+done
+if $PSQL "psql -q -d fd_test -c \"set role authenticated; insert into public.messages (topic_id, body) select id, 'x' from public.topics limit 1\"" >/dev/null 2>&1; then echo "✗ priamy zápis do messages prešiel"; exit 1; fi
+echo "✓ anon nevidí nič, priamy zápis do tabuliek je zakázaný"
+node test/map.test.mjs "$TMP/admin.json" "$TMP/tester.json" | tail -1 | sed 's/^OK$/✓ mapovanie dát (map.test)/'
+npx esbuild test/render.test.jsx --bundle --platform=node --format=cjs --jsx=automatic --loader:.js=jsx \
+  --define:import.meta.env.VITE_SUPABASE_URL='"http://x"' --define:import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY='"k"' \
+  --outfile="$TMP/render.cjs" --log-level=error
+node "$TMP/render.cjs" "$TMP/admin.json" "$TMP/tester.json"

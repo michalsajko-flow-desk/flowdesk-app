@@ -1,0 +1,41 @@
+// Loads everything the signed-in user may see (RLS filters it in the database).
+import { supabase } from '../lib/supabase.js';
+import { mapData } from './map.js';
+
+const must = ({ data, error }, what) => {
+  if (error) throw new Error(`${what}: ${error.message}`);
+  return data;
+};
+
+export async function fetchAll() {
+  const [profiles, projects, components, topics, members, tasks, messages, notifications] = await Promise.all([
+    supabase.from('profiles').select('id, email, display_name, color'),
+    supabase.from('projects').select('id, name, key_prefix').order('created_at'),
+    supabase.from('components').select('id, project_id, name, sort').order('sort'),
+    supabase.from('topics').select('id, project_id, component_id, name, founder_id, created_at').order('created_at'),
+    supabase.from('topic_members').select('topic_id, user_id, added_at'),
+    supabase.from('tasks').select('*'),
+    supabase.from('messages').select('id, topic_id, task_id, ref_task_id, author_id, kind, body, meta, created_at').order('created_at').limit(5000),
+    supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(200),
+  ]);
+  return {
+    profiles: must(profiles, 'profily'),
+    projects: must(projects, 'projekty'),
+    components: must(components, 'komponenty'),
+    topics: must(topics, 'témy'),
+    members: must(members, 'členovia tém'),
+    tasks: must(tasks, 'úlohy'),
+    messages: must(messages, 'správy'),
+    notifications: must(notifications, 'notifikácie'),
+  };
+}
+
+export async function loadAll(meId) {
+  return mapData(await fetchAll(), meId);
+}
+
+export async function markNotificationsRead(ids) {
+  if (!ids.length) return;
+  const { error } = await supabase.from('notifications').update({ read_at: new Date().toISOString() }).in('id', ids);
+  if (error) console.warn('notifikácie:', error.message);
+}

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, isConfigured, SUPABASE_URL } from './lib/supabase.js';
+import { APP_NAME, APP_INITIAL } from './lib/brand.js';
 
 // Fáza 0: kontrola napojenia na Supabase. Otvor /?diag
 // Nulové UUID + volanie RPC ako anonym → očakávame „permission denied“ (42501):
@@ -19,7 +20,7 @@ export default function Diag() {
   const row = (k, v) => <tr><td style={{ padding: '4px 12px 4px 0', color: '#5b6b68' }}>{k}</td><td><code>{v}</code></td></tr>;
   return (
     <div style={{ fontFamily: 'Inter, system-ui, sans-serif', padding: 24, maxWidth: 560 }}>
-      <h2 style={{ fontFamily: 'Space Grotesk, sans-serif' }}>FlowDesk – diagnostika</h2>
+      <h2 style={{ fontFamily: 'Space Grotesk, sans-serif' }}>{APP_NAME} – diagnostika</h2>
       <table><tbody>
         {row('Supabase URL', SUPABASE_URL || '— nenastavené —')}
         {row('Kľúč', isConfigured ? 'nastavený' : '— nenastavený —')}

@@ -1,24 +1,25 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession, signOut } from './hooks/useSession.js';
 import { markNotificationsRead } from './api/load.js';
-import { postMessage, createTopic, addTopicMember, removeTopicMember, markTopicRead, createTask, changeDue, toDbDate } from './api/actions.js';
+import { postMessage, createTopic, addTopicMember, removeTopicMember, markTopicRead, createTask, changeDue, toDbDate, markDone, closeTask, returnTask } from './api/actions.js';
 import { useViewportVars } from './hooks/useViewportVars.js';
 import { useLiveData } from './hooks/useLiveData.js';
 import { isConfigured } from './lib/supabase.js';
 import { uname } from './lib/people.js';
-import { STATUS_ORDER, byKey, rootId, childrenOf, closerOf, plural, buildTimeline, parseTaskLine } from './lib/format.js';
+import { STATUS_ORDER, byKey, rootId, childrenOf, closerOf, plural, buildTimeline, parseTaskLine, whenLabel } from './lib/format.js';
 import { Avatar, StatusPill, StatusDot, Icon, RichText, Modal } from './components/ui.jsx';
 import Composer from './components/Composer.jsx';
-import { TopicModal, MembersModal } from './components/modals.jsx';
+import { TopicModal, MembersModal, ReturnModal } from './components/modals.jsx';
 import Login from './Login.jsx';
+import { APP_NAME, APP_INITIAL } from './lib/brand.js';
 
 // Writes are switched on phase by phase (all go through RPC functions):
 const CAN_MESSAGE = true;   // phase 2: messages, @mentions, topics, members
 const CAN_TASKS = true;     // phase 3: + task / subtask, due date
-const CAN_STATES = false;   // phase 4: done, close, return
+const CAN_STATES = true;    // phase 4: done, close, return
 const SOON = { tasks: 'Vytváranie úloh príde vo fáze 3.', states: 'Hotovo, uzavretie a vrátenie prídu vo fáze 4.' };
 
-const HELP_KEY = 'fd-help-seen-v1';
+const HELP_KEY = 'fd-help-seen-v2';
 const helpSeen = () => { try { return !!localStorage.getItem(HELP_KEY); } catch (e) { return true; } };
 const setHelpSeen = () => { try { localStorage.setItem(HELP_KEY, '1'); } catch (e) { /* ignore */ } };
 let uidC = 0;
@@ -46,7 +47,7 @@ function Root() {
   );
   if (state.status !== 'ready') return <Splash text="Načítavam dáta…" />;
   if (!state.data.people[userId]) return (
-    <Splash text="Tvoj účet nemá profil vo FlowDesku.">
+    <Splash text={`Tvoj účet nemá profil v aplikácii ${APP_NAME}.`}>
       <p className="muted small">Prihlásenie prebehlo, ale chýba profil alebo členstvo v projekte. Napíš správcovi.</p>
       <div className="modal-actions"><button className="btn" onClick={() => signOut()}>Odhlásiť sa</button></div>
     </Splash>
@@ -58,7 +59,7 @@ function Root() {
 function Splash({ text, children }) {
   return (
     <div className="login"><div className="login-card">
-      <div className="brand login-brand"><span className="logo">F</span> FlowDesk</div>
+      <div className="brand login-brand"><span className="logo">{APP_INITIAL}</span> {APP_NAME}</div>
       <p>{text}</p>{children}
     </div></div>
   );
@@ -74,6 +75,7 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
   const [pending, setPending] = useState([]); // own messages on their way to the server
   const [sourceMsg, setSourceMsg] = useState(null); // message turned into a task via „+ úloha“
   const [dueEdit, setDueEdit] = useState(null);     // task key whose due date is being edited
+  const [celebrate, setCelebrate] = useState(null); // { kind: 'review' | 'closed', text }
   const [panelId, setPanelId] = useState(null);
   const [ctxId, setCtxId] = useState(null);
   const [draft, setDraft] = useState('');
@@ -133,7 +135,8 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
 
   /* --- derived --- */
   const myNotifs = data.notifications.filter(n => n.userId === me).slice().reverse();
-  const unread = myNotifs.filter(n => !n.read).length;
+  // 👏 notifications are silent: listed, but they do not light up the bell
+  const unread = myNotifs.filter(n => !n.read && !n.silent).length;
   // unread = messages from others after the later of: last read, joining the topic
   const unreadByTopic = id => {
     const tp = data.topics[id]; if (!tp) return 0;
@@ -146,9 +149,12 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
   const visibleTasks = Object.values(data.tasks).filter(t => data.topics[t.topicId].members.includes(me));
   const col = {
     working: visibleTasks.filter(t => t.owner === me && t.status === 'open' && !t.returnReason),
-    review: visibleTasks.filter(t => t.status === 'review' && closerOf(t, data) === me),
+    review: visibleTasks.filter(t => t.status === 'review' && closerOf(t, data) === me).sort((a, b) => (a.reviewAt || 0) - (b.reviewAt || 0)),
     returned: visibleTasks.filter(t => t.owner === me && t.status === 'open' && t.returnReason),
     waiting: visibleTasks.filter(t => t.owner === me && t.status === 'review'),
+    // 👏 the owner got in the last 7 days (spec: the owner sees it in Moje úlohy too)
+    applauded: visibleTasks.filter(t => t.owner === me && t.status === 'closed' && t.applause && t.closedAt > Date.now() - 7 * 86400000)
+      .sort((a, b) => b.closedAt - a.closedAt),
   };
 
   const markRead = pred => {
@@ -176,6 +182,20 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
     markTopicRead(id);
   }, [activeTopic, view, unreadHere]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* --- notifications (phase 5) --- */
+  // tab title shows the unread count; a toast announces new notifications while the app is open
+  useEffect(() => { document.title = unread ? `(${unread}) ${APP_NAME}` : APP_NAME; }, [unread]);
+  const seenNotifs = useRef(null);
+  useEffect(() => {
+    const ids = new Set(myNotifs.map(n => n.id));
+    if (seenNotifs.current) {
+      const fresh = myNotifs.filter(n => !n.read && !n.silent && !seenNotifs.current.has(n.id));
+      if (fresh.length === 1) toast(fresh[0].text);
+      else if (fresh.length > 1) toast(`${fresh.length} nové notifikácie – pozri zvonček.`);
+    }
+    seenNotifs.current = ids;
+  }, [data.notifications]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /* --- writes --- */
   const findMember = (name, members) => members.find(id => uname(id).toLowerCase() === name.toLowerCase());
 
@@ -186,7 +206,33 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
     if (!isMember) { toast('Nie si členom tejto témy.', 'warn'); return false; }
     const parsed = parseTaskLine(text);
     if (parsed) return handleCreate(parsed, text, ctx, inPanel);
-    if (/^(\/hotovo|✅|↩|\/vrat)/i.test(text)) { soon('states'); return false; }
+    if (/^(\/hotovo|✅)/i.test(text)) {
+      const ref = text.match(/#([A-Z]{1,6}-\d+(?:\.\d+)?)/);
+      const target = ref ? ref[1] : ctx;
+      const t = target && data.tasks[target];
+      if (!t) { toast('Nie je jasné, ktorá položka je hotová. Otvor úlohu alebo pridaj #FD-…', 'warn'); return false; }
+      const note = text.replace(/^(\/hotovo|✅)/i, '').replace(/#[A-Z]{1,6}-\d+(?:\.\d+)?/, '').trim();
+      if (t.status === 'review' && canClose(t)) doClose(t, note);
+      else if (t.status === 'open' && t.owner === me) doMarkDone(t, note);
+      else if (t.status === 'closed') { toast(`${t.id} je už uzavretá.`, 'warn'); return false; }
+      else if (t.status === 'review') { toast(`${t.id} čaká na kontrolu – uzatvára ${uname(closerOf(t))}.`, 'warn'); return false; }
+      else { toast(`Hotovo označuje vlastník (${uname(t.owner)}).`, 'warn'); return false; }
+      return true;
+    }
+    if (/^(↩|\/vrat)/i.test(text)) {
+      const ref = text.match(/#([A-Z]{1,6}-\d+(?:\.\d+)?)/);
+      const target = ref ? ref[1] : ctx;
+      const t = target && data.tasks[target];
+      if (!t) { toast('Pridaj #FD-… alebo otvor úlohu, ktorú vraciaš.', 'warn'); return false; }
+      if (t.status !== 'review' || !canClose(t)) { toast('Vrátiť môže ten, kto položku uzatvára, keď je na kontrole.', 'warn'); return false; }
+      const mm = text.match(/@([\p{L}]+)/u);
+      const to = mm ? findMember(mm[1], topic.members) : t.owner;
+      const reason = text.replace(/^(↩|\/vrat)/i, '').replace(/@[\p{L}]+/u, '').replace(/#[A-Z]{1,6}-\d+(?:\.\d+)?/, '').trim();
+      if (!to) { toast('Tento človek nie je členom témy.', 'warn'); return false; }
+      if (!reason) { toast('Pri vrátení napíš dôvod, napr. „↩ @Jana chýba DPH“.', 'warn'); return false; }
+      doReturn(t, to, reason);
+      return true;
+    }
 
     const mentions = [];
     for (const mm of text.matchAll(/@([\p{L}]+)/gu)) {
@@ -231,6 +277,43 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
     if (!inPanel) setSourceMsg(null);
     return true;
   }
+
+  /* --- states (phase 4) --- */
+  const founderOf = t => (data.topics[t.topicId] ? data.topics[t.topicId].founder : null);
+  // the assigner closes; the topic founder is the stand-in (enforced again by the database)
+  const canClose = t => t.status !== 'closed' && (closerOf(t) === me || founderOf(t) === me);
+  const cheer = (kind, text) => { setCelebrate({ kind, text, id: newId('c') }); setTimeout(() => setCelebrate(null), kind === 'closed' ? 1800 : 1300); };
+
+  async function doMarkDone(t, note) {
+    setBusy(true);
+    try {
+      const status = await markDone(t.uuid, note);
+      reload();
+      if (status === 'closed') { cheer('closed', `${t.id} uzavretá`); toast(`${t.id} uzavretá – zadal(a) si ju sám/sama, preto bez 👏.`, 'ok'); }
+      else { cheer('review', `${t.id} na kontrolu`); toast(`${t.id} je na kontrole. Uzatvára ${uname(closerOf(t))}.`, 'ok'); }
+    } catch (e) { toast(e.message, 'warn'); } finally { setBusy(false); }
+  }
+  async function doClose(t, note, force = false) {
+    setBusy(true);
+    try {
+      await closeTask(t.uuid, note, force);
+      setModal(null); reload();
+      const self = t.owner === me;
+      cheer('closed', `${t.id} uzavretá${self ? '' : ' 👏'}`);
+      toast(`${t.id} uzavretá.${self ? '' : ` ${uname(t.owner)} dostane 👏.`}`, 'ok');
+    } catch (e) {
+      if (e.openSubtasks) setModal({ type: 'confirmClose', id: t.id, count: e.openSubtasks, note });
+      else toast(e.message, 'warn');
+    } finally { setBusy(false); }
+  }
+  async function doReturn(t, to, reason) {
+    setBusy(true);
+    try { await returnTask(t.uuid, to, reason); setModal(null); reload(); toast(`${t.id} vrátená – rieši ${uname(to)}.`, 'ok'); }
+    catch (e) { toast(e.message, 'warn'); } finally { setBusy(false); }
+  }
+  // days on review → "čaká N dní" (instead of reminders in the MVP)
+  const waitDays = t => (t.status === 'review' && t.reviewAt ? Math.floor((Date.now() - t.reviewAt) / 86400000) : 0);
+  const waitLabel = t => { const d = waitDays(t); return d >= 1 ? `čaká ${d} ${plural(d, 'deň', 'dni', 'dní')}` : null; };
 
   async function saveDue(t, value) {
     setBusy(true);
@@ -288,28 +371,23 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
 
   /* --- render pieces --- */
   const ItemActions = ({ t, compact }) => {
-    const closer = closerOf(t, data);
+    const closer = closerOf(t);
     const btns = [];
-    if (!CAN_STATES) {
-      if (compact) return null;
-      const note = t.status === 'review' ? `Čaká na kontrolu – uzatvára ${uname(closer)}` : t.status === 'open' ? `Rieši ${uname(t.owner)}` : null;
-      return note ? <span className="muted small">{note}</span> : null;
-    }
     if (t.status === 'open' && t.owner === me) {
-      btns.push(<button key="d" className="btn btn-primary btn-sm" onClick={e => { e.stopPropagation(); soon('states'); }}><Icon name="check" size={14} /> {closer === me ? 'Hotovo a uzavrieť' : 'Hotovo'}</button>);
+      btns.push(<button key="d" className="btn btn-primary btn-sm" disabled={busy} onClick={e => { e.stopPropagation(); doMarkDone(t); }}><Icon name="check" size={14} /> {closer === me ? 'Hotovo a uzavrieť' : 'Hotovo'}</button>);
     }
-    if (t.status === 'review' && closer === me) {
-      btns.push(<button key="c" className="btn btn-good btn-sm" onClick={e => { e.stopPropagation(); soon('states'); }}><Icon name="check" size={14} /> Uzavrieť</button>);
-      btns.push(<button key="r" className="btn btn-sm" onClick={e => { e.stopPropagation(); soon('states'); }}><Icon name="ret" size={14} /> Vrátiť</button>);
+    if (t.status === 'review' && canClose(t)) {
+      btns.push(<button key="c" className="btn btn-good btn-sm" disabled={busy} onClick={e => { e.stopPropagation(); doClose(t); }}><Icon name="check" size={14} /> Uzavrieť{t.owner !== me ? ' 👏' : ''}</button>);
+      btns.push(<button key="r" className="btn btn-sm" disabled={busy} onClick={e => { e.stopPropagation(); setModal({ type: 'return', id: t.id }); }}><Icon name="ret" size={14} /> Vrátiť</button>);
     }
     if (!btns.length) {
       if (compact) return null;
       let note = null;
-      if (t.status === 'review') note = `Čaká na kontrolu – uzatvára ${uname(closer)}`;
+      if (t.status === 'review') note = `Čaká na kontrolu – uzatvára ${uname(closer)}${waitLabel(t) ? ` (${waitLabel(t)})` : ''}`;
       else if (t.status === 'open') note = `Rieši ${uname(t.owner)}`;
       return note ? <span className="muted small">{note}</span> : null;
     }
-    return <div className="actions">{btns}</div>;
+    return <div className="actions">{btns}{t.status === 'review' && closer !== me && founderOf(t) === me && <span className="muted small">ako zakladateľ témy (zastupuješ {uname(closer)})</span>}</div>;
   };
 
   /* task chip used inside event rows */
@@ -428,6 +506,8 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
         {t.due && <div className="muted small row-ic"><Icon name="calendar" size={13} /> {t.due}</div>}
         {kind === 'returned' && <div className="reason">↩ {t.returnReason} <span className="muted">– {uname(t.returnedBy)}</span></div>}
         {kind === 'waiting' && <div className="muted small">Uzatvára {uname(closerOf(t, data))}</div>}
+        {(kind === 'review' || kind === 'waiting') && waitLabel(t) && <div className="wait-tag">⏳ {waitLabel(t)}</div>}
+        {kind === 'applauded' && <div className="closed-note has-applause small">👏 {uname(t.closedBy)}{t.closeNote ? <> – „{t.closeNote}“</> : ''}</div>}
         {(kind === 'review' || kind === 'working' || kind === 'returned') && <ItemActions t={t} compact />}
       </div>
     );
@@ -440,7 +520,7 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
     <div className={`app ${panelTask ? 'with-panel' : ''}`}>
       {/* ---------- sidebar ---------- */}
       <aside className={`sidebar ${drawer ? 'is-open' : ''}`}>
-        <div className="brand"><span className="logo">F</span> FlowDesk</div>
+        <div className="brand"><span className="logo">{APP_INITIAL}</span> {APP_NAME}</div>
         <div className="side-label">Projekt</div>
         {data.project && <div className="project"><span className="proj-badge">{data.project.key_prefix}</span> {data.project.name}</div>}
         <nav className="tree">
@@ -511,9 +591,9 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
                 <div className="dropdown notif-dd">
                   <div className="dd-head"><b>Notifikácie · {uname(me)}</b>{unread > 0 && <button className="link" onClick={markAllRead}>Označiť prečítané</button>}</div>
                   {myNotifs.length === 0 && <div className="muted small pad">Zatiaľ nič.</div>}
-                  {myNotifs.slice(0, 12).map(n => (
-                    <button key={n.id} className={`notif ${n.read ? '' : 'is-unread'}`} onClick={() => markNotifRead(n)}>
-                      <span>{n.text}</span><span className="muted small">{data.topics[n.topicId] ? data.topics[n.topicId].name + ' · ' : ''}{n.time}</span>
+                  {myNotifs.slice(0, 25).map(n => (
+                    <button key={n.id} className={`notif ${n.read ? '' : n.silent ? 'is-silent' : 'is-unread'}`} onClick={() => markNotifRead(n)}>
+                      <span>{n.text}</span><span className="muted small">{data.topics[n.topicId] ? data.topics[n.topicId].name + ' · ' : ''}{whenLabel(n.at)}</span>
                     </button>
                   ))}
                 </div>
@@ -552,6 +632,12 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
               </div>
             )}
             <div className="messages" ref={listRef}>
+              {topicMessages.length === 0 && (
+                <div className="empty big-empty">
+                  <p><b>Téma je zatiaľ prázdna.</b></p>
+                  <p>Napíš prvú správu alebo rovno zadaj úlohu, napr. <code>+ Pripraviť podklady @meno pi</code>.</p>
+                </div>
+              )}
               {buildTimeline(topicMessages).map(row => <TimelineRow key={row.key} row={row} focus={focus} />)}
             </div>
             {isMember ? (
@@ -574,6 +660,10 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
                 <div className="col-head"><span className="dot" style={{ background: 'var(--teal)' }} /> Riešim <span className="muted">{col.working.length}</span></div>
                 {col.working.map(t => <TaskCard key={t.id} t={t} kind="working" />)}
                 {!col.working.length && <div className="empty">Nič otvorené.</div>}
+                {col.applauded.length > 0 && <>
+                  <div className="col-head sub"><span className="dot" style={{ background: 'var(--green)' }} /> Uzavreté s 👏 (7 dní) <span className="muted">{col.applauded.length}</span></div>
+                  {col.applauded.map(t => <TaskCard key={t.id} t={t} kind="applauded" />)}
+                </>}
               </div>
               <div className="column">
                 <div className="col-head"><span className="dot" style={{ background: 'var(--amber)' }} /> Na moju kontrolu <span className="muted">{col.review.length}</span></div>
@@ -617,6 +707,12 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
                 <div><div className="fact-l">Zadal(a) a uzatvára</div><div className="row-ic"><Avatar id={closer} size={22} /> {uname(closer)}</div></div>
               </div>
               {t.returnReason && t.status === 'open' && <div className="reason big">↩ Vrátené: {t.returnReason} <span className="muted">– {uname(t.returnedBy)}</span></div>}
+              {t.status === 'review' && waitLabel(t) && <div className="wait-tag big">⏳ {waitLabel(t)} na kontrole</div>}
+              {t.status === 'closed' && (
+                <div className={`closed-note ${t.applause ? 'has-applause' : ''}`}>
+                  {t.applause ? '👏 ' : '✔ '}Uzavrel(a) {uname(t.closedBy)}{t.closeNote ? <> – „{t.closeNote}“</> : ''}
+                </div>
+              )}
               <div className="panel-actions"><ItemActions t={t} /></div>
 
               <div className="sec-head">
@@ -672,6 +768,23 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
       })()}
 
       {/* ---------- modals ---------- */}
+      {modal && modal.type === 'return' && data.tasks[modal.id] && (
+        <ReturnModal t={data.tasks[modal.id]} members={data.topics[data.tasks[modal.id].topicId].members} busy={busy}
+          onCancel={() => setModal(null)} onReturn={(to, r) => doReturn(data.tasks[modal.id], to, r)} />
+      )}
+      {modal && modal.type === 'confirmClose' && data.tasks[modal.id] && (
+        <Modal onClose={() => setModal(null)} title={`Uzavrieť ${modal.id}?`}>
+          <p>Úloha má {modal.count} {plural(modal.count, 'otvorenú podúlohu', 'otvorené podúlohy', 'otvorených podúloh')}. Uzavretím sa uzavrú aj {modal.count === 1 ? 'ona' : 'ony'}.</p>
+          <div className="modal-actions"><button className="btn" onClick={() => setModal(null)}>Zrušiť</button>
+            <button className="btn btn-good" disabled={busy} onClick={() => doClose(data.tasks[modal.id], modal.note, true)}>Uzavrieť všetko</button></div>
+        </Modal>
+      )}
+      {celebrate && (
+        <div key={celebrate.id} className={`celebrate celebrate-${celebrate.kind}`} aria-live="polite">
+          <span className="celebrate-ic">{celebrate.kind === 'closed' ? '👏' : '✓'}</span>
+          <span>{celebrate.text}</span>
+        </div>
+      )}
       {modal && modal.type === 'topic' && (
         <TopicModal me={me} components={data.components} busy={busy} onCancel={() => setModal(null)} onCreate={doCreateTopic} />
       )}
@@ -679,22 +792,23 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
         <MembersModal topic={topic} me={me} busy={busy} onClose={() => setModal(null)} onAdd={u => doMember('add', u)} onRemove={u => doMember('remove', u)} />
       )}
       {modal && modal.type === 'help' && (
-        <Modal wide onClose={() => { setModal(null); setHelpSeen(); }} title="Ako funguje FlowDesk">
+        <Modal wide onClose={() => { setModal(null); setHelpSeen(); }} title={`Ako funguje ${APP_NAME}`}>
           <ol className="steps">
             <li><b>Témy</b> vľavo sú hlavné chaty. Vidíš len tie, v ktorých si členom.</li>
             <li>V lište pod názvom témy sú jej <b>úlohy</b>. Ťuknutím otvoríš panel úlohy s podúlohami a konverzáciou, ostatné správy sa stlmia (fokus). Číslo vľavo (napr. 1/3) je pokrok témy.</li>
             <li><b>Moje úlohy</b> vľavo dole: čo riešiš, čo čaká na tvoju kontrolu, čo ti vrátili a na čo čakáš.</li>
-            <li><b>Uzatvára ten, kto zadal:</b> riešiteľ označí Hotovo → úloha ide na kontrolu zadávateľovi, ten ju uzavrie alebo vráti s dôvodom.</li>
+            <li><b>Uzatvára ten, kto zadal:</b> riešiteľ označí Hotovo → úloha ide na kontrolu zadávateľovi, ten ju uzavrie (riešiteľ dostane 👏) alebo vráti s dôvodom – tomu istému alebo inému členovi. Zakladateľ témy môže zastúpiť.</li>
+            <li><b>Zvonček</b> ukazuje, čo sa týka teba: označenie, priradenie, správa k tvojej úlohe, úloha na tvoju kontrolu, vrátenie, zmena termínu. 👏 príde potichu.</li>
+            <li>Na mobile si aplikáciu pridaj na plochu: Safari → Zdieľať → <b>Pridať na plochu</b> (Android: menu → Inštalovať aplikáciu).</li>
           </ol>
           <table className="cheat"><tbody>
             <tr><td><code>@</code></td><td>označí člena témy, dostane notifikáciu</td></tr>
             <tr><td><code>#</code></td><td>odkaz na úlohu</td></tr>
             <tr><td><code>+ názov @meno pi</code></td><td>nová úloha (v paneli podúloha); termín: dnes, zajtra, po–ne, 20.11.</td></tr>
-            <tr><td><code>/hotovo</code></td><td>riešiteľ: pošle na kontrolu · zadávateľ: uzavrie</td></tr>
+            <tr><td><code>/hotovo</code></td><td>riešiteľ: pošle na kontrolu · zadávateľ: uzavrie (<code>/hotovo vďaka, super</code> pridá poznámku k 👏)</td></tr>
             <tr><td><code>↩ @meno dôvod</code></td><td>vráti položku na kontrole (alebo <code>/vrat</code>)</td></tr>
             <tr><td><code>Esc</code></td><td>zruší lepkavý kontext úlohy</td></tr>
           </tbody></table>
-          <p className="muted small">Stav vývoja: fáza 3 – správy, témy, členovia, úlohy, podúlohy a termíny. Hotovo, uzavretie a vrátenie prídu vo fáze 4.</p>
           <div className="modal-actions"><button className="btn btn-primary" onClick={() => { setModal(null); setHelpSeen(); }}>Rozumiem</button></div>
         </Modal>
       )}

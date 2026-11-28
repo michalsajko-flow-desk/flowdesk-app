@@ -46,3 +46,19 @@ export const createTask = (topicId, title, ownerId, dueDate, parentUuid, sourceM
   });
 
 export const changeDue = (taskUuid, dueDate) => call('change_due', { p_task: taskUuid, p_due: dueDate || null });
+
+// ✅ / „/hotovo“ by the owner → 'review' (or 'closed' when the owner also closes it)
+export const markDone = (taskUuid, note) => call('mark_done', { p_task: taskUuid, p_note: note || null });
+
+// Close by the assigner (or the topic founder). Throws { openSubtasks: n } when subtasks are still open.
+export async function closeTask(taskUuid, note, closeSubtasks = false) {
+  const { error } = await supabase.rpc('close_task', { p_task: taskUuid, p_note: note || null, p_close_subtasks: closeSubtasks });
+  if (error) {
+    const m = (error.message || '').match(/OPEN_SUBTASKS:(\d+)/);
+    if (m) { const e = new Error('open subtasks'); e.openSubtasks = Number(m[1]); throw e; }
+    throw new Error(errText(error));
+  }
+}
+
+export const returnTask = (taskUuid, newOwnerId, reason) =>
+  call('return_task', { p_task: taskUuid, p_new_owner: newOwnerId, p_reason: reason });

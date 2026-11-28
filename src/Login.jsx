@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from './lib/supabase.js';
+import { APP_NAME, APP_INITIAL } from './lib/brand.js';
 
 const LAST_EMAIL = 'fd-last-email';
 
@@ -7,7 +8,7 @@ const LAST_EMAIL = 'fd-last-email';
 function explain(error, step) {
   const msg = (error && error.message) || '';
   const code = (error && error.code) || '';
-  if (/database error saving new user|signups not allowed|not allowed/i.test(msg)) return 'Tento e-mail nie je pozvaný do FlowDesku. Skontroluj preklep alebo požiadaj o pozvánku.';
+  if (/database error saving new user|signups not allowed|not allowed/i.test(msg)) return `Tento e-mail nie je pozvaný do aplikácie ${APP_NAME}. Skontroluj preklep alebo požiadaj o pozvánku.`;
   if (/rate limit|too many|security purposes|over_email_send_rate_limit/i.test(msg + code)) return 'Príliš veľa pokusov. Počkaj chvíľu (cca minútu) a skús to znova.';
   if (step === 'code' && /expired|invalid|otp/i.test(msg + code)) return 'Kód nesedí alebo už vypršal. Skús ho prepísať znova, alebo si nechaj poslať nový.';
   if (/fetch|network/i.test(msg)) return 'Nedá sa spojiť so serverom. Skontroluj pripojenie na internet.';
@@ -58,7 +59,7 @@ export default function Login() {
   return (
     <div className="login">
       <div className="login-card">
-        <div className="brand login-brand"><span className="logo">F</span> FlowDesk</div>
+        <div className="brand login-brand"><span className="logo">{APP_INITIAL}</span> {APP_NAME}</div>
         {step === 'email' ? (
           <form onSubmit={sendCode}>
             <h1>Prihlásenie</h1>

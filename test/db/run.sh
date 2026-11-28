@@ -38,6 +38,8 @@ for t in topics messages project_invites; do
 done
 if $PSQL "psql -q -d fd_test -c \"set role authenticated; insert into public.messages (topic_id, body) select id, 'x' from public.topics limit 1\"" >/dev/null 2>&1; then echo "✗ priamy zápis do messages prešiel"; exit 1; fi
 echo "✓ anon nevidí nič, priamy zápis do tabuliek je zakázaný"
+$PSQL "psql -q -v ON_ERROR_STOP=1 -d fd_test -f $TMP/phase2.sql" 2>"$TMP/err" | grep -q 'phase2 ok' || { cat "$TMP/err"; exit 1; }
+echo "✓ fáza 2: správa s @zmienkou → notifikácia, cudzia téma zakázaná, topic_reads, nová téma, členovia (pridať/odobrať/odísť, vrátenie položiek)"
 node test/map.test.mjs "$TMP/admin.json" "$TMP/tester.json" | tail -1 | sed 's/^OK$/✓ mapovanie dát (map.test)/'
 npx esbuild test/render.test.jsx --bundle --platform=node --format=cjs --jsx=automatic --loader:.js=jsx \
   --define:import.meta.env.VITE_SUPABASE_URL='"http://x"' --define:import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY='"k"' \

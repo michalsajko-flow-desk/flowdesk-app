@@ -1,0 +1,37 @@
+// Writes. Everything except "read" markers goes through RPC functions in the database,
+// which enforce the rules, write the system trail and create notifications.
+import { supabase } from '../lib/supabase.js';
+
+// Database error → understandable message (RPCs raise Slovak texts already)
+export function errText(error) {
+  const msg = (error && error.message) || String(error || '');
+  if (/fetch|network|failed to fetch/i.test(msg)) return 'Nedá sa spojiť so serverom. Skontroluj pripojenie a skús znova.';
+  if (/JWT|jwt expired|not authenticated/i.test(msg)) return 'Prihlásenie vypršalo. Obnov stránku a prihlás sa znova.';
+  return msg;
+}
+
+const call = async (fn, args) => {
+  const { data, error } = await supabase.rpc(fn, args);
+  if (error) throw new Error(errText(error));
+  return data;
+};
+
+export const postMessage = (topicId, taskUuid, body, mentionIds) =>
+  call('post_message', { p_topic: topicId, p_task: taskUuid || null, p_body: body, p_mentions: mentionIds || [] });
+
+export const createTopic = (projectId, name, componentId, memberIds) =>
+  call('create_topic', { p_project: projectId, p_name: name, p_component: componentId || null, p_members: memberIds || [] });
+
+export const addTopicMember = (topicId, userId) => call('add_topic_member', { p_topic: topicId, p_user: userId });
+export const removeTopicMember = (topicId, userId) => call('remove_topic_member', { p_topic: topicId, p_user: userId });
+
+// topic_reads: update first, insert when the row does not exist yet
+// (an upsert would also try to update topic_id, which the grants do not allow)
+export async function markTopicRead(topicId) {
+  const now = new Date().toISOString();
+  const { data, error } = await supabase.from('topic_reads').update({ last_read_at: now }).eq('topic_id', topicId).select('topic_id');
+  if (error) { console.warn('topic_reads:', error.message); return; }
+  if (data && data.length) return;
+  const { error: e2 } = await supabase.from('topic_reads').insert({ topic_id: topicId, last_read_at: now });
+  if (e2 && !/duplicate/i.test(e2.message)) console.warn('topic_reads:', e2.message);
+}

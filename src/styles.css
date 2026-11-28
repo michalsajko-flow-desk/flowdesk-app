@@ -318,3 +318,17 @@ code { font-family: 'IBM Plex Mono', monospace; background: var(--line-2); paddi
   .composer-tools button { width: 40px; height: 40px; font-size: 17px; }
   .composer-tools .send { margin-left: 0; }
 }
+
+/* ---------- login / splash (MVP fáza 1) ---------- */
+.login { min-height: 100%; min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px calc(24px + env(safe-area-inset-bottom)); }
+.login-card { width: 100%; max-width: 400px; background: var(--panel); border-radius: 16px; box-shadow: var(--shadow); padding: 28px 26px; }
+.login-brand { padding: 0 0 18px; }
+.login-card h1 { font-size: 22px; margin-bottom: 6px; }
+.login-card p { margin: 6px 0 0; line-height: 1.45; }
+.login-card .field input { font-size: 16px; padding: 11px 12px; }
+.code-input { letter-spacing: 8px; font-family: 'IBM Plex Mono', monospace; text-align: center; font-size: 22px !important; }
+.login-btn { width: 100%; justify-content: center; margin-top: 16px; padding: 11px 14px; font-size: 15px; }
+.login-btn:disabled { opacity: .55; cursor: default; }
+.login-error { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #fbe6e6; color: #8a2a2a; font-size: 13.5px; line-height: 1.4; }
+.login-links { display: flex; justify-content: space-between; margin-top: 14px; }
+.big-empty { margin: auto; max-width: 420px; line-height: 1.5; }

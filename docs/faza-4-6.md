@@ -1,6 +1,6 @@
 # Fázy 4–6 – stavy a akceptácia, notifikácie, pripravenosť na pilot (test)
 
-Náhľad: `https://faza-4-6-stavy-notifikacie-pilot.flowdesk-pilot.pages.dev` (adresu nájdeš aj v komentári Cloudflare v PR).
+Náhľad: `https://faza-4-6-stavy-notifikacie-p.flowdesk-pilot.pages.dev` (Cloudflare skracuje názov vetvy) (adresu nájdeš aj v komentári Cloudflare v PR).
 Na test akceptácie sú ideálne **3 prehliadače / ľudia** (A, B, C). S dvomi účtami (Michal, Tester) sa dá prejsť všetko okrem „vráť inému“ – vtedy vráť tomu istému.
 
 ## Fáza 4 – stavy a akceptácia

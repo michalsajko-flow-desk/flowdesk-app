@@ -12,8 +12,8 @@ if (renderToString(<Login />).length < 100) throw new Error('Login sa nevykresli
 for (const f of process.argv.slice(2)) {
   const raw = JSON.parse(readFileSync(f, 'utf8'));
   const d = mapData(raw, raw.me); setPeople(d.people);
-  const html = renderToString(<Workspace initial={d} session={{ user: { id: raw.me, email: 'x@y.sk' } }} />);
-  const must = ['Ukážka – spoločná téma', 'FD-5', 'Pripraviť ponuku', 'Písanie príde vo fáze 2'];
+  const html = renderToString(<Workspace data={d} setData={() => {}} session={{ user: { id: raw.me, email: 'x@y.sk' } }} />);
+  const must = ['Ukážka – spoločná téma', 'FD-5', 'Pripraviť ponuku', 'Napíš správu', 'Nová téma'];
   const missing = must.filter(x => !html.includes(x));
   const who = raw.profiles.find(p => p.id === raw.me).display_name;
   if (who === 'Tester' && html.includes('len admin')) throw new Error('Tester vidí súkromnú tému!');
@@ -23,4 +23,4 @@ for (const f of process.argv.slice(2)) {
 // empty workspace (no topics yet)
 const raw = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const empty = mapData({ ...raw, topics: [], members: [], tasks: [], messages: [], notifications: [] }, raw.me);
-if (!renderToString(<Workspace initial={empty} session={{ user: { id: raw.me, email: 'x@y.sk' } }} />).includes('Zatiaľ tu nie je žiadna téma')) throw new Error('Prázdny stav'); console.log('✓ render prázdneho stavu');
+if (!renderToString(<Workspace data={empty} setData={() => {}} session={{ user: { id: raw.me, email: 'x@y.sk' } }} />).includes('Zatiaľ tu nie je žiadna téma')) throw new Error('Prázdny stav'); console.log('✓ render prázdneho stavu');

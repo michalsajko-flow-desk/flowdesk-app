@@ -43,10 +43,15 @@ export function mapData(raw, meId) {
 
   const topics = {};
   for (const t of raw.topics) {
-    topics[t.id] = { id: t.id, name: t.name, componentId: t.component_id || NO_COMPONENT, founder: t.founder_id, members: [] };
+    topics[t.id] = { id: t.id, name: t.name, componentId: t.component_id || NO_COMPONENT, founder: t.founder_id, members: [], joinedAt: 0, lastReadAt: 0 };
   }
   for (const m of raw.members.slice().sort((a, b) => (a.added_at < b.added_at ? -1 : 1))) {
-    if (topics[m.topic_id]) topics[m.topic_id].members.push(m.user_id);
+    if (!topics[m.topic_id]) continue;
+    topics[m.topic_id].members.push(m.user_id);
+    if (m.user_id === meId) topics[m.topic_id].joinedAt = new Date(m.added_at).getTime();
+  }
+  for (const r of raw.reads || []) {
+    if (topics[r.topic_id]) topics[r.topic_id].lastReadAt = new Date(r.last_read_at).getTime();
   }
 
   // task id in the UI = its key (FD-12); keep the uuid for later writes

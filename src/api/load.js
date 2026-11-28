@@ -8,7 +8,7 @@ const must = ({ data, error }, what) => {
 };
 
 export async function fetchAll() {
-  const [profiles, projects, components, topics, members, tasks, messages, notifications] = await Promise.all([
+  const [profiles, projects, components, topics, members, tasks, messages, notifications, reads] = await Promise.all([
     supabase.from('profiles').select('id, email, display_name, color'),
     supabase.from('projects').select('id, name, key_prefix').order('created_at'),
     supabase.from('components').select('id, project_id, name, sort').order('sort'),
@@ -17,6 +17,7 @@ export async function fetchAll() {
     supabase.from('tasks').select('*'),
     supabase.from('messages').select('id, topic_id, task_id, ref_task_id, author_id, kind, body, meta, created_at').order('created_at').limit(5000),
     supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(200),
+    supabase.from('topic_reads').select('topic_id, last_read_at'),
   ]);
   return {
     profiles: must(profiles, 'profily'),
@@ -27,6 +28,7 @@ export async function fetchAll() {
     tasks: must(tasks, 'úlohy'),
     messages: must(messages, 'správy'),
     notifications: must(notifications, 'notifikácie'),
+    reads: must(reads, 'prečítané témy'),
   };
 }
 

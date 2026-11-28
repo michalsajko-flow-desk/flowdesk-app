@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { uname, allPeople } from '../lib/people.js';
 import { Avatar, Icon, Modal } from './ui.jsx';
 
-export function ReturnModal({ t, members, onCancel, onReturn }) {
+export function ReturnModal({ t, members, busy, onCancel, onReturn }) {
   const [to, setTo] = useState(t.owner);
   const [reason, setReason] = useState('');
   return (
@@ -16,7 +16,7 @@ export function ReturnModal({ t, members, onCancel, onReturn }) {
         <textarea autoFocus rows={3} value={reason} onChange={e => setReason(e.target.value)} placeholder="Napr. chýba DPH v cenníku" />
       </label>
       <div className="modal-actions"><button className="btn" onClick={onCancel}>Zrušiť</button>
-        <button className="btn btn-primary" disabled={!reason.trim()} onClick={() => onReturn(to, reason.trim())}><Icon name="ret" size={14} /> Vrátiť</button></div>
+        <button className="btn btn-primary" disabled={!reason.trim() || busy} onClick={() => onReturn(to, reason.trim())}><Icon name="ret" size={14} /> Vrátiť</button></div>
     </Modal>
   );
 }

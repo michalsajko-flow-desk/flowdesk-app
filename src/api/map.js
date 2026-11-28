@@ -65,7 +65,9 @@ export function mapData(raw, meId) {
       status: t.status, due: fmtDbDate(t.due_date), dueDate: t.due_date,
       parentId: t.parent_id ? keyOf[t.parent_id] : null, color: t.color,
       returnReason: t.status === 'open' ? t.return_reason : null, returnedBy: t.returned_by,
-      applause: t.applause, closeNote: t.close_note,
+      applause: t.applause, closeNote: t.close_note, closedBy: t.closed_by,
+      reviewAt: t.review_at ? new Date(t.review_at).getTime() : null,
+      closedAt: t.closed_at ? new Date(t.closed_at).getTime() : null,
     };
   }
 

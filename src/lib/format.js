@@ -96,3 +96,13 @@ export function parseTaskLine(raw) {
   if (words.length > 1) { const d = parseDueDate(words[words.length - 1]); if (d) { due = d; words.pop(); } }
   return { title: words.join(' ').trim(), who, due };
 }
+
+// time for lists: "14:05" today, "včera 14:05", otherwise "3. 12. 14:05"
+export function whenLabel(at) {
+  const d = new Date(at); const now = new Date();
+  const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  if (d.toDateString() === now.toDateString()) return hm;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return `včera ${hm}`;
+  return `${d.getDate()}. ${d.getMonth() + 1}. ${hm}`;
+}

@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession, signOut } from './hooks/useSession.js';
 import { markNotificationsRead } from './api/load.js';
-import { postMessage, createTopic, addTopicMember, removeTopicMember, markTopicRead } from './api/actions.js';
+import { postMessage, createTopic, addTopicMember, removeTopicMember, markTopicRead, createTask, changeDue, toDbDate } from './api/actions.js';
+import { useViewportVars } from './hooks/useViewportVars.js';
 import { useLiveData } from './hooks/useLiveData.js';
 import { isConfigured } from './lib/supabase.js';
 import { uname } from './lib/people.js';
-import { STATUS_ORDER, byKey, rootId, childrenOf, closerOf, plural, buildTimeline } from './lib/format.js';
+import { STATUS_ORDER, byKey, rootId, childrenOf, closerOf, plural, buildTimeline, parseTaskLine } from './lib/format.js';
 import { Avatar, StatusPill, StatusDot, Icon, RichText, Modal } from './components/ui.jsx';
 import Composer from './components/Composer.jsx';
 import { TopicModal, MembersModal } from './components/modals.jsx';
@@ -13,7 +14,7 @@ import Login from './Login.jsx';
 
 // Writes are switched on phase by phase (all go through RPC functions):
 const CAN_MESSAGE = true;   // phase 2: messages, @mentions, topics, members
-const CAN_TASKS = false;    // phase 3: + task / subtask, due date
+const CAN_TASKS = true;     // phase 3: + task / subtask, due date
 const CAN_STATES = false;   // phase 4: done, close, return
 const SOON = { tasks: 'Vytváranie úloh príde vo fáze 3.', states: 'Hotovo, uzavretie a vrátenie prídu vo fáze 4.' };
 
@@ -33,6 +34,7 @@ function Root() {
   const session = useSession();
   const userId = session ? session.user.id : null;
   const { state, setState, reload, live } = useLiveData(userId);
+  useViewportVars();
 
   if (session === undefined) return <Splash text="Načítavam…" />;
   if (!session) return <Login />;
@@ -70,6 +72,8 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
     return mine.length ? mine[0].id : null;
   });
   const [pending, setPending] = useState([]); // own messages on their way to the server
+  const [sourceMsg, setSourceMsg] = useState(null); // message turned into a task via „+ úloha“
+  const [dueEdit, setDueEdit] = useState(null);     // task key whose due date is being edited
   const [panelId, setPanelId] = useState(null);
   const [ctxId, setCtxId] = useState(null);
   const [draft, setDraft] = useState('');
@@ -180,7 +184,8 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
     const text = raw.trim();
     if (!text) return false;
     if (!isMember) { toast('Nie si členom tejto témy.', 'warn'); return false; }
-    if (/^\+/.test(text) || /^((?:@[\p{L}]+\s+)+)\+\s*/u.test(text)) { soon('tasks'); return false; }
+    const parsed = parseTaskLine(text);
+    if (parsed) return handleCreate(parsed, text, ctx, inPanel);
     if (/^(\/hotovo|✅|↩|\/vrat)/i.test(text)) { soon('states'); return false; }
 
     const mentions = [];
@@ -197,6 +202,57 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
       .finally(() => setTimeout(() => setPending(p => p.filter(x => x.id !== temp.id)), 1500));
     return true;
   }
+  // "+ názov @meno termín" → task (main chat) or subtask (panel, only the task owner)
+  function handleCreate({ title, who, due }, text, ctx, inPanel) {
+    let owner = me;
+    if (who) {
+      const found = findMember(who, topic.members);
+      if (!found) { toast(`${who} nie je členom témy – vlastník musí byť člen.`, 'warn'); return false; }
+      owner = found;
+    }
+    if (!title) { toast('Napíš názov úlohy, napr. „+ Pripraviť ponuku @Jana pi“.', 'warn'); return false; }
+
+    let parent = null;
+    if (inPanel) {
+      parent = data.tasks[ctx];
+      if (!parent || parent.parentId) { toast('Podúlohu pridáš v paneli hlavnej úlohy.', 'warn'); return false; }
+      if (parent.owner !== me) { toast(`Podúlohy vytvára vlastník úlohy (${uname(parent.owner)}).`, 'warn'); return false; }
+      if (parent.status === 'closed') { toast('Úloha je uzavretá.', 'warn'); return false; }
+    }
+    const src = !inPanel && sourceMsg && sourceMsg.topicId === topic.id ? sourceMsg.id : null;
+    setBusy(true);
+    createTask(topic.id, title, owner, toDbDate(due), parent ? parent.uuid : null, src)
+      .then(() => {
+        reload();
+        toast(`${parent ? 'Podúloha' : 'Úloha'} „${title}“ vytvorená – ${parent ? 'rieši' : 'vlastník'} ${uname(owner)}${due ? `, termín ${due.toLocaleDateString('sk-SK')}` : ''}.`, 'ok');
+      })
+      .catch(e => { toast(e.message, 'warn'); if (inPanel) setPanelDraft(text); else setDraft(text); })
+      .finally(() => setBusy(false));
+    if (!inPanel) setSourceMsg(null);
+    return true;
+  }
+
+  async function saveDue(t, value) {
+    setBusy(true);
+    try { await changeDue(t.uuid, value || null); setDueEdit(null); reload(); toast(value ? `Termín ${t.id} zmenený.` : `Termín ${t.id} zrušený.`, 'ok'); }
+    catch (e) { toast(e.message, 'warn'); } finally { setBusy(false); }
+  }
+  const canChangeDue = t => t.status !== 'closed' && [t.creator, t.owner, t.closer, data.topics[t.topicId] && data.topics[t.topicId].founder].includes(me);
+  // plain function (not a component) so the date input is not remounted on every render
+  const dueField = (t, compact = false) => {
+    if (dueEdit === t.id) return (
+      <DueEditor key={t.id} t={t} busy={busy} onCancel={() => setDueEdit(null)} onSave={v => saveDue(t, v)} />
+    );
+    const can = canChangeDue(t);
+    const label = t.due ? (compact ? `do ${t.due}` : t.due) : (compact ? (can ? '+ termín' : '') : '—');
+    if (!label) return null;
+    return can
+      ? <button className={`due-btn can ${compact ? 'sub-due' : ''}`} title="Zmeniť termín" onClick={e => { e.stopPropagation(); setDueEdit(t.id); }}>{!compact && <Icon name="calendar" size={14} />} {label}</button>
+      : <span className={`due-btn ${compact ? 'sub-due' : ''}`}>{!compact && <Icon name="calendar" size={14} />} {label}</span>;
+  };
+
+  useEffect(() => { if (sourceMsg && !draft.trim().startsWith('+')) setSourceMsg(null); }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // pending messages disappear once the real ones are loaded
   useEffect(() => {
     if (!pending.length) return;
@@ -324,8 +380,8 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
             </div>
           ) : text}
         </div>
-        {CAN_TASKS && isMember && !t && !panelId && (
-          <button className="msg-action" title="Vytvoriť z tejto správy úlohu" onClick={() => { setDraft('+ ' + m.text.replace(/@[\p{L}]+/gu, '').trim() + ' '); requestAnimationFrame(() => mainInput.current && mainInput.current.focus()); }}>+ úloha</button>
+        {CAN_TASKS && isMember && !t && !panelId && !m.pending && (
+          <button className="msg-action" title="Vytvoriť z tejto správy úlohu" onClick={() => { setDraft('+ ' + m.text.replace(/@[\p{L}]+/gu, '').trim() + ' '); setSourceMsg({ id: m.id, topicId: m.topicId }); setCtxId(null); requestAnimationFrame(() => mainInput.current && mainInput.current.focus()); }}>+ úloha</button>
         )}
       </div>
     );
@@ -556,7 +612,7 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
             <div className="panel-scroll">
               <div className="facts">
                 <div><div className="fact-l">Stav</div><StatusPill status={t.status} /></div>
-                <div><div className="fact-l">Termín</div><div className="row-ic"><Icon name="calendar" size={14} /> {t.due || '—'}</div></div>
+                <div><div className="fact-l">Termín</div><div className="row-ic">{dueField(t)}</div></div>
                 <div><div className="fact-l">Vlastník</div><div className="row-ic"><Avatar id={t.owner} size={22} /> {uname(t.owner)}</div></div>
                 <div><div className="fact-l">Zadal(a) a uzatvára</div><div className="row-ic"><Avatar id={closer} size={22} /> {uname(closer)}</div></div>
               </div>
@@ -574,7 +630,7 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
                     <span className={`sub-ic st-${k.status}`}>{k.status === 'closed' ? <Icon name="check" size={12} /> : null}</span>
                     <div className="sub-main">
                       <div className="sub-title"><span className="mono">{k.id}</span> {k.title}</div>
-                      <div className="muted small">@{uname(k.owner)}{k.due ? ` · do ${k.due}` : ''}</div>
+                      <div className="muted small row-ic">@{uname(k.owner)} {dueField(k, true)}</div>
                       {k.returnReason && k.status === 'open' && <div className="reason">↩ {k.returnReason} <span className="muted">– {uname(k.returnedBy)}</span></div>}
                       <ItemActions t={k} compact />
                     </div>
@@ -638,12 +694,24 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
             <tr><td><code>↩ @meno dôvod</code></td><td>vráti položku na kontrole (alebo <code>/vrat</code>)</td></tr>
             <tr><td><code>Esc</code></td><td>zruší lepkavý kontext úlohy</td></tr>
           </tbody></table>
-          <p className="muted small">Stav vývoja: fáza 2 – správy, @zmienky, témy a členovia. Úlohy prídu vo fáze 3, Hotovo/uzavretie/vrátenie vo fáze 4.</p>
+          <p className="muted small">Stav vývoja: fáza 3 – správy, témy, členovia, úlohy, podúlohy a termíny. Hotovo, uzavretie a vrátenie prídu vo fáze 4.</p>
           <div className="modal-actions"><button className="btn btn-primary" onClick={() => { setModal(null); setHelpSeen(); }}>Rozumiem</button></div>
         </Modal>
       )}
 
       <div className="toasts">{toasts.map(t => <div key={t.id} className={`toast toast-${t.kind}`}>{t.text}</div>)}</div>
     </div>
+  );
+}
+
+function DueEditor({ t, busy, onCancel, onSave }) {
+  const [v, setV] = useState(t.dueDate || '');
+  return (
+    <span className="due-edit" onClick={e => e.stopPropagation()}>
+      <input type="date" value={v} autoFocus onChange={e => setV(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') onCancel(); if (e.key === 'Enter') onSave(v); }} />
+      <button className="btn btn-primary btn-sm" disabled={busy || v === (t.dueDate || '')} onClick={() => onSave(v)}>Uložiť</button>
+      {t.dueDate && <button className="btn btn-sm" disabled={busy} onClick={() => onSave('')}>Bez termínu</button>}
+      <button className="link" onClick={onCancel}>Zrušiť</button>
+    </span>
   );
 }

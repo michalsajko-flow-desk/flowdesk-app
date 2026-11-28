@@ -40,6 +40,9 @@ if $PSQL "psql -q -d fd_test -c \"set role authenticated; insert into public.mes
 echo "✓ anon nevidí nič, priamy zápis do tabuliek je zakázaný"
 $PSQL "psql -q -v ON_ERROR_STOP=1 -d fd_test -f $TMP/phase2.sql" 2>"$TMP/err" | grep -q 'phase2 ok' || { cat "$TMP/err"; exit 1; }
 echo "✓ fáza 2: správa s @zmienkou → notifikácia, cudzia téma zakázaná, topic_reads, nová téma, členovia (pridať/odobrať/odísť, vrátenie položiek)"
+$PSQL "psql -q -v ON_ERROR_STOP=1 -d fd_test -f $TMP/phase3.sql" 2>"$TMP/err" | grep -q 'phase3 ok' || { cat "$TMP/err"; exit 1; }
+echo "✓ fáza 3: úloha zo správy, kľúče FD-n / FD-n.1, vlastník musí byť člen, podúlohy len vlastník, termín (kto smie, stopa, notifikácia)"
+node test/parse.test.mjs >/dev/null && echo "✓ rozbor riadku „+ názov @meno termín“"
 node test/map.test.mjs "$TMP/admin.json" "$TMP/tester.json" | tail -1 | sed 's/^OK$/✓ mapovanie dát (map.test)/'
 npx esbuild test/render.test.jsx --bundle --platform=node --format=cjs --jsx=automatic --loader:.js=jsx \
   --define:import.meta.env.VITE_SUPABASE_URL='"http://x"' --define:import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY='"k"' \

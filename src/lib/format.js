@@ -79,3 +79,20 @@ export function buildTimeline(msgs) {
   }
   return rows;
 }
+
+// "+ Pripraviť ponuku @Jana pi" / "@Jana + Pripraviť ponuku pi"
+// → { title: 'Pripraviť ponuku', who: 'Jana', due: Date|null }  (who = first @name or null)
+export function parseTaskLine(raw) {
+  let text = raw.trim();
+  const lead = text.match(/^((?:@[\p{L}]+\s+)+)\+\s*/u);
+  if (lead) text = '+ ' + text.slice(lead[0].length) + ' ' + lead[1].trim();
+  if (!text.startsWith('+')) return null;
+  let body = text.slice(1).trim();
+  let who = null;
+  const m = body.match(/@([\p{L}]+)/u);
+  if (m) { who = m[1]; body = body.replace(m[0], ' '); }
+  const words = body.trim().split(/\s+/).filter(Boolean);
+  let due = null;
+  if (words.length > 1) { const d = parseDueDate(words[words.length - 1]); if (d) { due = d; words.pop(); } }
+  return { title: words.join(' ').trim(), who, due };
+}

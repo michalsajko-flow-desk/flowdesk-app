@@ -35,3 +35,14 @@ export async function markTopicRead(topicId) {
   const { error: e2 } = await supabase.from('topic_reads').insert({ topic_id: topicId, last_read_at: now });
   if (e2 && !/duplicate/i.test(e2.message)) console.warn('topic_reads:', e2.message);
 }
+
+// date → 'YYYY-MM-DD' in local time (the database column is a plain date)
+export const toDbDate = d => (d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : null);
+
+export const createTask = (topicId, title, ownerId, dueDate, parentUuid, sourceMessageId) =>
+  call('create_task', {
+    p_topic: topicId, p_title: title, p_owner: ownerId, p_due: dueDate || null,
+    p_parent: parentUuid || null, p_source_message: sourceMessageId || null,
+  });
+
+export const changeDue = (taskUuid, dueDate) => call('change_due', { p_task: taskUuid, p_due: dueDate || null });

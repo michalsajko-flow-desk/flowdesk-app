@@ -23,7 +23,7 @@ export default function Diag() {
       <table><tbody>
         {row('Supabase URL', SUPABASE_URL || '— nenastavené —')}
         {row('Kľúč', isConfigured ? 'nastavený' : '— nenastavený —')}
-        {row('Verzia', `${import.meta.env.MODE} · ${__BUILD_TIME__}`)}
+        {row('Verzia', `${import.meta.env.MODE} · ${__BUILD_TIME__} UTC · ${__COMMIT__}`)}
       </tbody></table>
       <p style={{ marginTop: 16, padding: 12, borderRadius: 8, background: res ? (res.ok ? '#E3F4EC' : '#FBE6E6') : '#EEF2F1' }}>
         {res ? `${res.ok ? '✅' : '❌'} ${res.text}` : 'Overujem…'}

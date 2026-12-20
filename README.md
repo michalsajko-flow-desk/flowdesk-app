@@ -10,6 +10,8 @@ Chat-first správa úloh: Projekt → Komponent → Téma (hlavný chat) → Úl
 ```
 supabase/001_schema.sql   schéma, RLS, RPC funkcie (spustiť raz na prázdnom projekte)
 supabase/002_seed.sql     projekt Pilot, komponenty, pozvánky (e-maily nahradiť)
+supabase/006_beta.sql     beta: projekty, pozvánky z aplikácie, roly, komponenty, úpravy tém/úloh/správ, profil
+docs/faza-7-beta.md       čo prinieslo 006, poradie nasadenia, testovací zoznam
 src/lib/supabase.js       klient Supabase (premenné VITE_*)
 src/Diag.jsx              /?diag – kontrola spojenia so Supabase
 src/App.jsx …             UI z prototypu (od fázy 1 sa delí na moduly)

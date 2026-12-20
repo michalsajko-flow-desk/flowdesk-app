@@ -55,13 +55,14 @@ begin
   select count(*) into n from public.topic_members where topic_id = newt;
   if n <> 2 then raise exception 'new topic members: %', n; end if;
 
-  -- 5. Admin (not founder) cannot remove Tester, can leave himself
+  -- 5. Admin (project admin, not founder) cannot remove the founder, can leave himself
+  --    (since 006 a project admin may manage topic members; plain members still cannot – phase7)
   perform pg_temp.as_email('admin@example.com');
   begin
     perform public.remove_topic_member(newt, t);
-    raise exception 'non-founder removed a member';
+    raise exception 'founder removed';
   exception when others then
-    if sqlerrm not like 'Členov spravuje zakladateľ%' then raise; end if;
+    if sqlerrm not like 'Zakladateľ z témy odísť nemôže%' and sqlerrm not like 'Členov spravuje zakladateľ%' then raise; end if;
   end;
   perform public.remove_topic_member(newt, a);
   select count(*) into n from public.topics where id = newt;    -- RLS: no longer visible

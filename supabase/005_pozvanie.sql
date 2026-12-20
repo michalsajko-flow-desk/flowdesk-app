@@ -4,6 +4,8 @@
 -- Meno sa zobrazuje v aplikácii a používa sa v @zmienkach → JEDNO slovo bez medzier
 -- a v tíme jedinečné (napr. „Jana“, „PeterK“).
 -- Pozvaný sa potom prihlási e-mailom a kódom; kým sa neprihlási, je len v project_invites.
+-- Od migrácie 006 sa dá pozývať priamo v aplikácii (Nastavenia projektu → Členovia, len admin);
+-- tento skript ostáva ako záloha pre správcu.
 -- =====================================================================
 
 insert into public.project_invites (email, project_id, display_name, color, role)
@@ -13,7 +15,7 @@ from public.projects p,
           ('meno2@firma.sk', 'Peter', '#7A5BB5'),
           ('meno3@firma.sk', 'Lucia', '#C47A2C')) v(email, name, color)
 where p.key_prefix = 'FD'
-on conflict (email) do update set display_name = excluded.display_name, color = excluded.color;
+on conflict (email, project_id) do update set display_name = excluded.display_name, color = excluded.color;
 
 -- Kontrola: kto je pozvaný a kto už má účet
 select 'pozvaný (ešte sa neprihlásil)' stav, email, display_name from public.project_invites

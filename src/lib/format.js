@@ -30,8 +30,12 @@ export const STATUS = {
   open: { label: 'Otvorená', cls: 'open' },
   review: { label: 'Na kontrolu', cls: 'review' },
   closed: { label: 'Uzavretá', cls: 'closed' },
+  cancelled: { label: 'Zrušená', cls: 'cancelled' },
 };
-export const STATUS_ORDER = { review: 0, open: 1, closed: 2 };
+export const STATUS_ORDER = { review: 0, open: 1, closed: 2, cancelled: 3 };
+// still being worked on (not closed, not cancelled)
+export const isOpen = t => t.status === 'open' || t.status === 'review';
+export const isDone = t => t.status === 'closed' || t.status === 'cancelled';
 export const byKey = (a, b) => a.id.localeCompare(b.id, undefined, { numeric: true });
 
 export const rootId = t => t.parentId || t.id;

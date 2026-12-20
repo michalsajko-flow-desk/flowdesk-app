@@ -8,20 +8,25 @@ const must = ({ data, error }, what) => {
 };
 
 export async function fetchAll() {
-  const [profiles, projects, components, topics, members, tasks, messages, notifications, reads] = await Promise.all([
+  const [profiles, projects, projectMembers, invites, components, topics, members, tasks, messages, notifications, reads] = await Promise.all([
     supabase.from('profiles').select('id, email, display_name, color'),
     supabase.from('projects').select('id, name, key_prefix').order('created_at'),
+    supabase.from('project_members').select('project_id, user_id, role'),
+    // RLS: only admins see their project's pending invites (others get an empty list)
+    supabase.from('project_invites').select('email, project_id, display_name, color, role, created_at').order('created_at'),
     supabase.from('components').select('id, project_id, name, sort').order('sort'),
-    supabase.from('topics').select('id, project_id, component_id, name, founder_id, created_at').order('created_at'),
+    supabase.from('topics').select('id, project_id, component_id, name, founder_id, created_at, archived_at').order('created_at'),
     supabase.from('topic_members').select('topic_id, user_id, added_at'),
     supabase.from('tasks').select('*'),
-    supabase.from('messages').select('id, topic_id, task_id, ref_task_id, author_id, kind, body, meta, created_at').order('created_at').limit(5000),
+    supabase.from('messages').select('id, topic_id, task_id, ref_task_id, author_id, kind, body, meta, created_at, edited_at, deleted_at').order('created_at').limit(5000),
     supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(200),
     supabase.from('topic_reads').select('topic_id, last_read_at'),
   ]);
   return {
     profiles: must(profiles, 'profily'),
     projects: must(projects, 'projekty'),
+    projectMembers: must(projectMembers, 'členovia projektu'),
+    invites: invites.error ? [] : invites.data,
     components: must(components, 'komponenty'),
     topics: must(topics, 'témy'),
     members: must(members, 'členovia tém'),

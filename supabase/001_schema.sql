@@ -1,5 +1,5 @@
 -- =====================================================================
--- FlowDesk MVP – databázová schéma + RLS (návrh v1, 15. 11. 2026)
+-- Chatdone MVP – databázová schéma + RLS (návrh v1, 15. 11. 2026)
 -- Spustiť v Supabase SQL Editore na prázdnom projekte (celý súbor naraz).
 --
 -- Princíp:

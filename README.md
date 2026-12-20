@@ -1,4 +1,4 @@
-# FlowDesk – MVP
+# Chatdone – MVP (pôvodne FlowDesk)
 
 Chat-first správa úloh: Projekt → Komponent → Téma (hlavný chat) → Úloha (vedľajší chat) → Podúloha. Uzatvára ten, kto zadal.
 

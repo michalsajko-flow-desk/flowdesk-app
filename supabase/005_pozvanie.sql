@@ -1,5 +1,5 @@
 -- =====================================================================
--- FlowDesk – pozvanie ľudí do pilotu
+-- Chatdone – pozvanie ľudí do pilotu
 -- Uprav e-maily (malými písmenami), mená a farby a spusti celé v SQL Editore.
 -- Meno sa zobrazuje v aplikácii a používa sa v @zmienkach → JEDNO slovo bez medzier
 -- a v tíme jedinečné (napr. „Jana“, „PeterK“).

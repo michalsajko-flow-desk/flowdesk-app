@@ -1,5 +1,5 @@
 -- =====================================================================
--- FlowDesk MVP – ukážkové dáta na test fázy 1 (čítanie, RLS)
+-- Chatdone MVP – ukážkové dáta na test fázy 1 (čítanie, RLS)
 -- Spusti AŽ KEĎ SA OBAJA POUŽÍVATELIA ASPOŇ RAZ PRIHLÁSILI (vznikne im profil).
 -- Celý súbor naraz v SQL Editore. Dá sa spustiť znova – staré ukážky najprv zmaže.
 --

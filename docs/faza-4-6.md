@@ -18,7 +18,7 @@ Na test akceptácie sú ideálne **3 prehliadače / ľudia** (A, B, C). S dvomi 
 ## Fáza 5 – notifikácie
 - [ ] Každá udalosť príde správnemu človeku: @zmienka → označený; nová úloha/podúloha → vlastník/riešiteľ; správa k úlohe → vlastník (+ riešitelia otvorených podúloh); Na kontrolu → kto uzatvára; vrátenie → nový riešiteľ; zmena termínu → vlastník; uzavretie → riešiteľ dostane tichú 👏.
 - [ ] Autor nedostane notifikáciu o vlastnej akcii.
-- [ ] Nová notifikácia počas otvorenej aplikácie: krátka hláška dole + číslo na zvončeku a v názve karty prehliadača „(1) FlowDesk“.
+- [ ] Nová notifikácia počas otvorenej aplikácie: krátka hláška dole + číslo na zvončeku a v názve karty prehliadača „(1) Chatdone“.
 - [ ] Klik na notifikáciu otvorí úlohu a označí ju ako prečítanú (aj po obnovení stránky). Staršie notifikácie majú dátum („včera 14:05“).
 
 ## Fáza 6 – pilot

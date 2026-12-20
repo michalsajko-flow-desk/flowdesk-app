@@ -1,10 +1,10 @@
-# Chatdone – MVP (pôvodne FlowDesk)
+# Chatdone – MVP
 
 Chat-first správa úloh: Projekt → Komponent → Téma (hlavný chat) → Úloha (vedľajší chat) → Podúloha. Uzatvára ten, kto zadal.
 
 - **Stack:** React 18 + Vite 5, Supabase (Postgres, Auth, Realtime, RLS), Netlify z GitHubu.
 - **Prototyp (referencia):** `michalsajko-flow-desk/flowdesk-prototyp` → https://endearing-mermaid-b17529.netlify.app
-- **Plán a špecifikácia:** v claude.ai projekte „FlowDesk SaaS“ (`flowdesk/mvp/plan-implementacie.md`, `flowdesk/02-specifikacia.md`).
+- **Plán a špecifikácia:** v claude.ai projekte o Chatdone (`flowdesk/mvp/plan-implementacie.md`, `flowdesk/02-specifikacia.md`).
 
 ## Štruktúra
 ```

@@ -1,5 +1,5 @@
 -- =====================================================================
--- FlowDesk – meranie pilotu (hypotéza: inline diskusia + akceptácia
+-- Chatdone – meranie pilotu (hypotéza: inline diskusia + akceptácia
 -- znižujú počet stratených a nedotiahnutých úloh)
 --
 -- Supabase SQL Editor ukazuje výsledok len poslednej query. Preto:

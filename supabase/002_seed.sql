@@ -1,5 +1,5 @@
 -- =====================================================================
--- FlowDesk MVP – seed pre pilotný tím
+-- Chatdone MVP – seed pre pilotný tím
 -- Spusti AŽ PO 001_schema.sql. E-maily nahraď skutočnými, MALÝMI písmenami.
 -- Prihlásiť sa dá len e-mail z tabuľky project_invites (pozvánka sa pri
 -- prvom prihlásení zmení na profil + členstvo a z tabuľky zmizne).

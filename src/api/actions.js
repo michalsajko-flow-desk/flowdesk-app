@@ -62,3 +62,41 @@ export async function closeTask(taskUuid, note, closeSubtasks = false) {
 
 export const returnTask = (taskUuid, newOwnerId, reason) =>
   call('return_task', { p_task: taskUuid, p_new_owner: newOwnerId, p_reason: reason });
+
+// ---------- migration 006: projects, members, components, topics, tasks, messages, profile ----------
+export const createProject = (name, prefix) => call('create_project', { p_name: name, p_prefix: prefix });
+export const renameProject = (projectId, name) => call('rename_project', { p_project: projectId, p_name: name });
+// → 'added' (existing account joined right away) | 'invited' (signs in later with the e-mail)
+export const inviteMember = (projectId, email, name, role) =>
+  call('invite_member', { p_project: projectId, p_email: email, p_name: name || null, p_role: role || 'member', p_color: null });
+export const revokeInvite = (projectId, email) => call('revoke_invite', { p_project: projectId, p_email: email });
+export const setMemberRole = (projectId, userId, role) => call('set_member_role', { p_project: projectId, p_user: userId, p_role: role });
+export const removeProjectMember = (projectId, userId) => call('remove_project_member', { p_project: projectId, p_user: userId });
+
+export const createComponent = (projectId, name) => call('create_component', { p_project: projectId, p_name: name });
+export const renameComponent = (id, name) => call('rename_component', { p_component: id, p_name: name });
+export const moveComponent = (id, dir) => call('move_component', { p_component: id, p_dir: dir });
+export const deleteComponent = (id, moveTo) => call('delete_component', { p_component: id, p_move_to: moveTo || null });
+
+export const updateTopic = (topicId, name, componentId) => call('update_topic', { p_topic: topicId, p_name: name, p_component: componentId || null });
+export const archiveTopic = (topicId, archive) => call('archive_topic', { p_topic: topicId, p_archive: archive });
+export const deleteTopic = (topicId, confirmName) => call('delete_topic', { p_topic: topicId, p_confirm: confirmName });
+
+export const editMessage = (id, body) => call('edit_message', { p_message: id, p_body: body });
+export const deleteMessage = id => call('delete_message', { p_message: id });
+
+export const renameTask = (taskUuid, title) => call('rename_task', { p_task: taskUuid, p_title: title });
+export const reassignTask = (taskUuid, newOwnerId, note, moveMySubtasks) =>
+  call('reassign_task', { p_task: taskUuid, p_new_owner: newOwnerId, p_note: note || null, p_move_my_subtasks: !!moveMySubtasks });
+export async function cancelTask(taskUuid, reason, cancelSubtasks = false) {
+  const { error } = await supabase.rpc('cancel_task', { p_task: taskUuid, p_reason: reason, p_cancel_subtasks: cancelSubtasks });
+  if (error) {
+    const m = (error.message || '').match(/OPEN_SUBTASKS:(\d+)/);
+    if (m) { const e = new Error('open subtasks'); e.openSubtasks = Number(m[1]); throw e; }
+    throw new Error(errText(error));
+  }
+}
+export const reopenTask = (taskUuid, reason) => call('reopen_task', { p_task: taskUuid, p_reason: reason });
+export const withdrawReview = taskUuid => call('withdraw_review', { p_task: taskUuid });
+
+export const updateProfile = (name, color) => call('update_profile', { p_name: name, p_color: color });

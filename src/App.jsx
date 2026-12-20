@@ -1,15 +1,21 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession, signOut } from './hooks/useSession.js';
 import { markNotificationsRead } from './api/load.js';
-import { postMessage, createTopic, addTopicMember, removeTopicMember, markTopicRead, createTask, changeDue, toDbDate, markDone, closeTask, returnTask } from './api/actions.js';
+import {
+  postMessage, createTopic, addTopicMember, removeTopicMember, markTopicRead, createTask, changeDue, toDbDate, markDone, closeTask, returnTask,
+  createProject, renameProject, inviteMember, revokeInvite, setMemberRole, removeProjectMember,
+  createComponent, renameComponent, moveComponent, deleteComponent, updateTopic, archiveTopic, deleteTopic,
+  editMessage, deleteMessage, renameTask, reassignTask, cancelTask, reopenTask, withdrawReview, updateProfile,
+} from './api/actions.js';
 import { useViewportVars } from './hooks/useViewportVars.js';
 import { useLiveData } from './hooks/useLiveData.js';
 import { isConfigured } from './lib/supabase.js';
-import { uname } from './lib/people.js';
-import { STATUS_ORDER, byKey, rootId, childrenOf, closerOf, plural, buildTimeline, parseTaskLine, whenLabel } from './lib/format.js';
+import { uname, projectPeople } from './lib/people.js';
+import { STATUS_ORDER, byKey, rootId, childrenOf, closerOf, plural, buildTimeline, parseTaskLine, whenLabel, isOpen, isDone } from './lib/format.js';
 import { Avatar, StatusPill, StatusDot, Icon, RichText, Modal } from './components/ui.jsx';
 import Composer from './components/Composer.jsx';
-import { TopicModal, MembersModal, ReturnModal } from './components/modals.jsx';
+import { TopicModal, MembersModal, ReturnModal, TopicEditModal, DeleteTopicModal, TextModal, ReassignModal } from './components/modals.jsx';
+import { ProjectModal, NewProjectModal, ProfileModal } from './components/settings.jsx';
 import Login from './Login.jsx';
 import { APP_NAME, APP_INITIAL } from './lib/brand.js';
 
@@ -19,7 +25,10 @@ const CAN_TASKS = true;     // phase 3: + task / subtask, due date
 const CAN_STATES = true;    // phase 4: done, close, return
 const SOON = { tasks: 'Vytváranie úloh príde vo fáze 3.', states: 'Hotovo, uzavretie a vrátenie prídu vo fáze 4.' };
 
-const HELP_KEY = 'fd-help-seen-v2';
+const HELP_KEY = 'fd-help-seen-v3';
+const PROJECT_KEY = 'cd-project';
+const lastProject = () => { try { return localStorage.getItem(PROJECT_KEY); } catch (e) { return null; } };
+const rememberProject = id => { try { localStorage.setItem(PROJECT_KEY, id); } catch (e) { /* ignore */ } };
 const helpSeen = () => { try { return !!localStorage.getItem(HELP_KEY); } catch (e) { return true; } };
 const setHelpSeen = () => { try { localStorage.setItem(HELP_KEY, '1'); } catch (e) { /* ignore */ } };
 let uidC = 0;
@@ -68,10 +77,18 @@ function Splash({ text, children }) {
 /* ---------- workspace (UI from the prototype) ---------- */
 export function Workspace({ data, setData, reload = () => {}, live = 'live', stale = null, session }) {
   const [view, setView] = useState('topic');
+  const [projectId, setProjectId] = useState(() => {
+    const saved = lastProject();
+    return data.projects.some(p => p.id === saved) ? saved : (data.projects[0] ? data.projects[0].id : null);
+  });
+  const project = data.projects.find(p => p.id === projectId) || data.projects[0] || null;
   const [activeTopic, setActiveTopic] = useState(() => {
-    const mine = Object.values(data.topics).filter(t => t.members.includes(data.me));
+    const pid = project ? project.id : null;
+    const mine = Object.values(data.topics).filter(t => t.members.includes(data.me) && !t.archived && t.projectId === pid);
     return mine.length ? mine[0].id : null;
   });
+  const [msgMenu, setMsgMenu] = useState(null);     // own message whose actions are open
+  const [msgEdit, setMsgEdit] = useState(null);     // { id, text }
   const [pending, setPending] = useState([]); // own messages on their way to the server
   const [sourceMsg, setSourceMsg] = useState(null); // message turned into a task via „+ úloha“
   const [dueEdit, setDueEdit] = useState(null);     // task key whose due date is being edited
@@ -95,6 +112,13 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
   const me = data.me;
   const topic = data.topics[activeTopic];
   const isMember = topic && topic.members.includes(me);
+  const canWrite = isMember && !topic.archived;       // archived topics are read-only
+  const isAdmin = !!project && project.role === 'admin';
+  const projectComponents = project ? data.components.filter(c => c.projectId === project.id) : [];
+  const realComponents = projectComponents.filter(c => !c.virtual).sort((a, b) => a.sort - b.sort);
+  const people = project ? projectPeople(data, project.id) : [];
+  const projectOf = id => data.projects.find(p => p.id === id) || null;
+  const canManageTopic = tp => !!tp && (tp.founder === me || (projectOf(tp.projectId) || {}).role === 'admin');
   const panelTask = panelId ? data.tasks[panelId] : null;
   const ctxTask = ctxId ? data.tasks[ctxId] : null;
 
@@ -108,20 +132,31 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
   const soon = what => toast(SOON[what], 'warn');
 
   /* --- navigation --- */
-  const myTopics = Object.values(data.topics).filter(t => t.members.includes(me));
-  const openTopic = id => { setActiveTopic(id); setView('topic'); setPanelId(null); setCtxId(null); setDrawer(false); setShowClosed(false); };
+  const myTopics = Object.values(data.topics).filter(t => t.members.includes(me) && !t.archived && project && t.projectId === project.id);
+  const switchProject = id => {
+    setProjectId(id); rememberProject(id); setMenu(null);
+    const first = Object.values(data.topics).find(t => t.members.includes(me) && !t.archived && t.projectId === id);
+    setActiveTopic(first ? first.id : null); setView('topic'); setPanelId(null); setCtxId(null); setShowClosed(false);
+  };
+  const followTopic = id => { const tp = data.topics[id]; if (tp && project && tp.projectId !== project.id) { setProjectId(tp.projectId); rememberProject(tp.projectId); } };
+  const openTopic = id => { followTopic(id); setActiveTopic(id); setView('topic'); setPanelId(null); setCtxId(null); setDrawer(false); setShowClosed(false); setMsgMenu(null); };
   const openTask = (id, opts = {}) => {
     const t = data.tasks[id]; if (!t) return;
     const r = rootId(t);
-    if (t.topicId !== activeTopic) { setActiveTopic(t.topicId); setCtxId(null); }
+    if (t.topicId !== activeTopic) { followTopic(t.topicId); setActiveTopic(t.topicId); setCtxId(null); }
     setView('topic'); setPanelId(r); setDrawer(false);
-    if (data.topics[t.topicId].members.includes(me) && !opts.noCtx) setCtxId(r);
+    if (data.topics[t.topicId].members.includes(me) && !data.topics[t.topicId].archived && !opts.noCtx) setCtxId(r);
     if (t.parentId) { setFlash(t.id); setTimeout(() => setFlash(null), 1600); }
   };
 
+  // project removed / left → fall back to another one
+  useEffect(() => {
+    if (project && project.id !== projectId) { setProjectId(project.id); rememberProject(project.id); }
+  }, [project && project.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (activeTopic && data.topics[activeTopic] && data.topics[activeTopic].members.includes(me)) return;
-    const first = Object.values(data.topics).find(t => t.members.includes(me));
+    const first = myTopics[0];
     if (activeTopic && !first) { setActiveTopic(null); return; }
     if (first && first.id !== activeTopic) {
       if (activeTopic) toast('Téma už nie je dostupná – nie si v nej členom.', 'warn');
@@ -146,7 +181,8 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
   const topicTasks = topic ? Object.values(data.tasks).filter(t => t.topicId === topic.id).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })) : [];
   const topicMessages = topic ? [...data.messages.filter(m => m.topicId === topic.id), ...pending.filter(m => m.topicId === topic.id)] : [];
 
-  const visibleTasks = Object.values(data.tasks).filter(t => data.topics[t.topicId].members.includes(me));
+  // Moje úlohy: across all projects; archived topics do not count
+  const visibleTasks = Object.values(data.tasks).filter(t => data.topics[t.topicId] && data.topics[t.topicId].members.includes(me) && !data.topics[t.topicId].archived);
   const col = {
     working: visibleTasks.filter(t => t.owner === me && t.status === 'open' && !t.returnReason),
     review: visibleTasks.filter(t => t.status === 'review' && closerOf(t, data) === me).sort((a, b) => (a.reviewAt || 0) - (b.reviewAt || 0)),
@@ -204,6 +240,7 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
     const text = raw.trim();
     if (!text) return false;
     if (!isMember) { toast('Nie si členom tejto témy.', 'warn'); return false; }
+    if (topic.archived) { toast('Téma je archivovaná – najprv ju obnov.', 'warn'); return false; }
     const parsed = parseTaskLine(text);
     if (parsed) return handleCreate(parsed, text, ctx, inPanel);
     if (/^(\/hotovo|✅)/i.test(text)) {
@@ -215,6 +252,7 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
       if (t.status === 'review' && canClose(t)) doClose(t, note);
       else if (t.status === 'open' && t.owner === me) doMarkDone(t, note);
       else if (t.status === 'closed') { toast(`${t.id} je už uzavretá.`, 'warn'); return false; }
+      else if (t.status === 'cancelled') { toast(`${t.id} je zrušená.`, 'warn'); return false; }
       else if (t.status === 'review') { toast(`${t.id} čaká na kontrolu – uzatvára ${uname(closerOf(t))}.`, 'warn'); return false; }
       else { toast(`Hotovo označuje vlastník (${uname(t.owner)}).`, 'warn'); return false; }
       return true;
@@ -263,7 +301,7 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
       parent = data.tasks[ctx];
       if (!parent || parent.parentId) { toast('Podúlohu pridáš v paneli hlavnej úlohy.', 'warn'); return false; }
       if (parent.owner !== me) { toast(`Podúlohy vytvára vlastník úlohy (${uname(parent.owner)}).`, 'warn'); return false; }
-      if (parent.status === 'closed') { toast('Úloha je uzavretá.', 'warn'); return false; }
+      if (!isOpen(parent)) { toast('Úloha je uzavretá alebo zrušená.', 'warn'); return false; }
     }
     const src = !inPanel && sourceMsg && sourceMsg.topicId === topic.id ? sourceMsg.id : null;
     setBusy(true);
@@ -281,7 +319,9 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
   /* --- states (phase 4) --- */
   const founderOf = t => (data.topics[t.topicId] ? data.topics[t.topicId].founder : null);
   // the assigner closes; the topic founder is the stand-in (enforced again by the database)
-  const canClose = t => t.status !== 'closed' && (closerOf(t) === me || founderOf(t) === me);
+  const canClose = t => isOpen(t) && (closerOf(t) === me || founderOf(t) === me);
+  const isAssigner = t => closerOf(t) === me || founderOf(t) === me;
+  const topicActive = t => data.topics[t.topicId] && data.topics[t.topicId].members.includes(me) && !data.topics[t.topicId].archived;
   const cheer = (kind, text) => { setCelebrate({ kind, text, id: newId('c') }); setTimeout(() => setCelebrate(null), kind === 'closed' ? 1800 : 1300); };
 
   async function doMarkDone(t, note) {
@@ -320,7 +360,7 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
     try { await changeDue(t.uuid, value || null); setDueEdit(null); reload(); toast(value ? `Termín ${t.id} zmenený.` : `Termín ${t.id} zrušený.`, 'ok'); }
     catch (e) { toast(e.message, 'warn'); } finally { setBusy(false); }
   }
-  const canChangeDue = t => t.status !== 'closed' && [t.creator, t.owner, t.closer, data.topics[t.topicId] && data.topics[t.topicId].founder].includes(me);
+  const canChangeDue = t => isOpen(t) && topicActive(t) && [t.creator, t.owner, t.closer, data.topics[t.topicId] && data.topics[t.topicId].founder].includes(me);
   // plain function (not a component) so the date input is not remounted on every render
   const dueField = (t, compact = false) => {
     if (dueEdit === t.id) return (
@@ -342,10 +382,98 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
     setPending(p => p.filter(x => !data.messages.some(m => m.author === me && m.text === x.text && m.topicId === x.topicId && m.at >= x.at - 60000)));
   }, [data.messages]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // runs one write; toast on success, readable error on failure; returns the result (or false)
+  async function run(fn, okMsg) {
+    setBusy(true);
+    try {
+      const r = await fn();
+      reload();
+      if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg, 'ok');
+      return r === undefined || r === null ? true : r;
+    } catch (e) { toast(e.message, 'warn'); return false; } finally { setBusy(false); }
+  }
+  const closeModal = r => { if (r) setModal(null); return r; };
+  const copyText = async text => {
+    try { await navigator.clipboard.writeText(text); toast('Skopírované do schránky.', 'ok'); }
+    catch (e) { toast('Kopírovanie nefunguje – označ text a skopíruj ho ručne.', 'warn'); }
+  };
+
+  /* --- project settings (admin), project, profile --- */
+  const projAct = {
+    invite: (pid, email, name, role) => run(() => inviteMember(pid, email, name, role),
+      r => (r === 'added' ? `${email} už má účet – je teraz členom projektu.` : `Pozvánka pre ${email} vytvorená. Pošli mu text pozvánky.`)),
+    revokeInvite: (pid, email) => run(() => revokeInvite(pid, email), 'Pozvánka zrušená.'),
+    setRole: (pid, uid, role) => run(() => setMemberRole(pid, uid, role), `${uname(uid)} je teraz ${role === 'admin' ? 'admin' : 'člen'}.`),
+    removeMember: async (pid, uid) => {
+      const r = await run(() => removeProjectMember(pid, uid), uid === me ? 'Odišiel(a) si z projektu.' : `${uname(uid)} odobratý(á) z projektu.`);
+      if (r && uid === me) setModal(null);
+      return r;
+    },
+    renameProject: (pid, name) => run(() => renameProject(pid, name), 'Názov projektu uložený.'),
+    compCreate: (pid, name) => run(() => createComponent(pid, name), `Komponent „${name}“ pridaný.`),
+    compRename: (id, name) => run(() => renameComponent(id, name), 'Komponent premenovaný.'),
+    compMove: (id, dir) => run(() => moveComponent(id, dir)),
+    compDelete: (id, moveTo) => run(() => deleteComponent(id, moveTo), 'Komponent zmazaný.'),
+    archive: (id, on) => run(() => archiveTopic(id, on), on ? 'Téma archivovaná.' : 'Téma obnovená.'),
+    openTopic: id => { setModal(null); openTopic(id); },
+    copy: copyText,
+  };
+  async function doCreateProject(name, prefix) {
+    const id = await run(() => createProject(name, prefix), `Projekt „${name}“ vytvorený. Pozvi doň ľudí a pridaj komponenty.`);
+    if (id) { setModal({ type: 'project', tab: 'members' }); switchProject(id); }
+  }
+  const doProfile = (name, color) => run(() => updateProfile(name, color), 'Profil uložený.').then(closeModal);
+
+  /* --- topic: edit, archive, delete --- */
+  const doTopicEdit = (name, comp) => run(() => updateTopic(topic.id, name, comp), 'Téma upravená.').then(closeModal);
+  async function doTopicArchive(on) {
+    const r = await run(() => archiveTopic(topic.id, on), on ? `Téma „${topic.name}“ archivovaná – nájdeš ju v nastaveniach projektu → Archív tém.` : 'Téma obnovená.');
+    if (r) { setModal(null); setMenu(null); setPanelId(null); setCtxId(null); }
+  }
+  async function doTopicDelete(confirm) {
+    const name = topic.name;
+    const r = await run(() => deleteTopic(topic.id, confirm), `Téma „${name}“ zmazaná.`);
+    if (r) { setModal(null); setActiveTopic(null); setPanelId(null); setCtxId(null); }
+  }
+
+  /* --- task: rename, reassign, cancel, reopen, withdraw --- */
+  const taskPerms = t => {
+    if (!t || !topicActive(t)) return {};
+    const open = isOpen(t);
+    return {
+      rename: [t.creator, t.owner, t.closer, founderOf(t)].includes(me),
+      reassign: open && [t.owner, t.closer, founderOf(t)].includes(me),
+      withdraw: t.status === 'review' && t.owner === me,
+      cancel: open && isAssigner(t),
+      reopen: isDone(t) && isAssigner(t),
+    };
+  };
+  const doRename = (t, title) => run(() => renameTask(t.uuid, title), `${t.id} premenovaná.`).then(closeModal);
+  const doReassign = (t, to, note, moveSubs) => run(() => reassignTask(t.uuid, to, note, moveSubs),
+    `${t.id} ${t.owner === me ? 'odovzdaná' : 'preradená'} – rieši ${uname(to)}.`).then(closeModal);
+  async function doCancel(t, reason, force = false) {
+    setBusy(true);
+    try { await cancelTask(t.uuid, reason, force); setModal(null); reload(); toast(`${t.id} zrušená.`, 'ok'); }
+    catch (e) {
+      if (e.openSubtasks) setModal({ type: 'confirmCancel', id: t.id, count: e.openSubtasks, reason });
+      else toast(e.message, 'warn');
+    } finally { setBusy(false); }
+  }
+  const doReopen = (t, reason) => run(() => reopenTask(t.uuid, reason), `${t.id} znovu otvorená – rieši ${uname(t.owner)}.`).then(closeModal);
+  const doWithdraw = t => run(() => withdrawReview(t.uuid), `${t.id} stiahnutá z kontroly – je znova otvorená.`);
+
+  /* --- own messages: edit, delete --- */
+  async function doMsgSave() {
+    if (!msgEdit) return;
+    const r = await run(() => editMessage(msgEdit.id, msgEdit.text.trim()));
+    if (r) setMsgEdit(null);
+  }
+  const doMsgDelete = id => run(() => deleteMessage(id), 'Správa zmazaná.').then(r => { if (r) setModal(null); });
+
   async function doCreateTopic(name, comp, members) {
     setBusy(true);
     try {
-      const id = await createTopic(data.project.id, name, comp === '__none' ? null : comp, members.filter(u => u !== me));
+      const id = await createTopic(project.id, name, !comp || comp === '__none' ? null : comp, members.filter(u => u !== me));
       setModal(null); reload();
       setActiveTopic(id); setView('topic'); setPanelId(null); setCtxId(null);
       toast(`Téma „${name}“ vytvorená.`, 'ok');
@@ -384,10 +512,36 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
       if (compact) return null;
       let note = null;
       if (t.status === 'review') note = `Čaká na kontrolu – uzatvára ${uname(closer)}${waitLabel(t) ? ` (${waitLabel(t)})` : ''}`;
+      else if (t.status === 'cancelled') note = null;
       else if (t.status === 'open') note = `Rieši ${uname(t.owner)}`;
       return note ? <span className="muted small">{note}</span> : null;
     }
     return <div className="actions">{btns}{t.status === 'review' && closer !== me && founderOf(t) === me && <span className="muted small">ako zakladateľ témy (zastupuješ {uname(closer)})</span>}</div>;
+  };
+
+  /* „⋯“ menu of a task / subtask – offers only what the signed-in person may do */
+  const TaskMenu = ({ t, small }) => {
+    const p = taskPerms(t);
+    const items = [];
+    if (p.rename) items.push(['Premenovať', () => setModal({ type: 'renameTask', id: t.id })]);
+    if (p.reassign) items.push([t.owner === me ? 'Odovzdať inému…' : 'Preradiť inému…', () => setModal({ type: 'reassign', id: t.id })]);
+    if (p.withdraw) items.push(['Stiahnuť z kontroly', () => doWithdraw(t)]);
+    if (p.reopen) items.push(['Znovu otvoriť…', () => setModal({ type: 'reopen', id: t.id })]);
+    if (p.cancel) items.push(['Zrušiť úlohu…', () => setModal({ type: 'cancel', id: t.id }), true]);
+    if (!items.length) return null;
+    const key = 'task:' + t.id;
+    return (
+      <div className="menu-wrap">
+        <button className={`icon-btn ${small ? 'sm' : ''}`} aria-label={`Akcie ${t.id}`} onClick={e => { e.stopPropagation(); setMenu(menu === key ? null : key); }}><Icon name="more" size={small ? 16 : 18} /></button>
+        {menu === key && (
+          <div className="dropdown dd-right" onClick={e => e.stopPropagation()}>
+            {items.map(([label, fn, danger]) => (
+              <button key={label} className={`dd-item ${danger ? 'danger' : ''}`} disabled={busy} onClick={() => { setMenu(null); fn(); }}>{label}</button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
   };
 
   /* task chip used inside event rows */
@@ -431,7 +585,11 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
       const m = row.m;
       const dim = focus && m.taskId !== focus;
       const kind = { closed: 'closed', returned: 'returned', review: 'review', due_changed: 'review' }[m.event] || 'review';
-      const icon = { closed: 'check', returned: 'ret', review: 'review', due_changed: 'calendar', member_added: 'plus', member_removed: 'close' }[m.event] || 'review';
+      const icon = {
+        closed: 'check', returned: 'ret', review: 'review', due_changed: 'calendar', member_added: 'plus', member_removed: 'close',
+        cancelled: 'close', reopened: 'ret', withdrawn: 'ret', renamed: 'edit', handed_over: 'ret', reassigned: 'ret',
+        topic_renamed: 'edit', topic_moved: 'folder', topic_archived: 'archive', topic_restored: 'archive',
+      }[m.event] || 'review';
       const t = m.taskId ? data.tasks[m.taskId] : null;
       return (
         <div className={`event ${dim ? 'is-dim' : ''} ${t ? 'is-link' : ''}`} onClick={t ? () => openTask(t.id) : undefined}>
@@ -445,9 +603,21 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
     const { m, cont } = row;
     const dim = focus && m.taskId !== focus;
     const t = m.taskId ? data.tasks[m.taskId] : null;
-    const text = <div className="msg-text"><RichText text={m.text} tasks={data.tasks} onTask={openTask} /></div>;
+    const mine = m.author === me && !m.pending && !m.deleted && canWrite;
+    let text;
+    if (m.deleted) text = <div className="msg-text msg-deleted">Správa bola zmazaná.</div>;
+    else if (msgEdit && msgEdit.id === m.id) text = (
+      <div className="msg-edit">
+        <textarea autoFocus rows={Math.min(6, msgEdit.text.split('\n').length + 1)} value={msgEdit.text}
+          onChange={e => setMsgEdit({ ...msgEdit, text: e.target.value })}
+          onKeyDown={e => { if (e.key === 'Escape') setMsgEdit(null); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (msgEdit.text.trim()) doMsgSave(); } }} />
+        <div className="msg-edit-actions"><button className="link" onClick={() => setMsgEdit(null)}>Zrušiť</button>
+          <button className="btn btn-primary btn-sm" disabled={busy || !msgEdit.text.trim()} onClick={doMsgSave}>Uložiť</button></div>
+      </div>
+    );
+    else text = <div className="msg-text"><RichText text={m.text} tasks={data.tasks} onTask={openTask} />{m.edited && <span className="edited"> (upravené)</span>}</div>;
     return (
-      <div className={`msg ${cont ? 'is-cont' : ''} ${dim ? 'is-dim' : ''} ${m.pending ? 'is-pending' : ''}`}>
+      <div className={`msg ${cont ? 'is-cont' : ''} ${dim ? 'is-dim' : ''} ${m.pending ? 'is-pending' : ''} ${mine ? 'has-more' : ''}`}>
         {cont ? <span className="av-space" /> : <Avatar id={m.author} />}
         <div className="msg-body">
           {!cont && <div className="msg-meta"><b>{uname(m.author)}</b> <span className="muted">{m.time}</span></div>}
@@ -458,7 +628,16 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
             </div>
           ) : text}
         </div>
-        {CAN_TASKS && isMember && !t && !panelId && !m.pending && (
+        {mine && !(msgEdit && msgEdit.id === m.id) && (
+          <button className="msg-more" aria-label="Akcie správy" onClick={() => setMsgMenu(msgMenu === m.id ? null : m.id)}><Icon name="more" size={16} /></button>
+        )}
+        {msgMenu === m.id && mine && (
+          <div className="msg-menu">
+            <button className="btn btn-sm" onClick={() => { setMsgEdit({ id: m.id, text: m.text }); setMsgMenu(null); }}><Icon name="edit" size={13} /> Upraviť</button>
+            <button className="btn btn-sm danger" onClick={() => { setModal({ type: 'deleteMsg', id: m.id }); setMsgMenu(null); }}><Icon name="trash" size={13} /> Zmazať</button>
+          </div>
+        )}
+        {CAN_TASKS && canWrite && !t && !panelId && !m.pending && !m.deleted && !(msgEdit && msgEdit.id === m.id) && msgMenu !== m.id && (
           <button className="msg-action" title="Vytvoriť z tejto správy úlohu" onClick={() => { setDraft('+ ' + m.text.replace(/@[\p{L}]+/gu, '').trim() + ' '); setSourceMsg({ id: m.id, topicId: m.topicId }); setCtxId(null); requestAnimationFrame(() => mainInput.current && mainInput.current.focus()); }}>+ úloha</button>
         )}
       </div>
@@ -467,20 +646,21 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
 
   /* strip of the topic's tasks under the header + progress (closed / all tasks) */
   const TaskStrip = () => {
-    const roots = topicTasks.filter(t => !t.parentId);
-    if (!roots.length) return null;
+    const all = topicTasks.filter(t => !t.parentId);
+    if (!all.length) return null;
+    const roots = all.filter(t => t.status !== 'cancelled');   // cancelled tasks do not count towards progress
     const closed = roots.filter(t => t.status === 'closed').length;
-    const shown = roots.filter(t => showClosed || t.status !== 'closed')
+    const shown = all.filter(t => showClosed || isOpen(t))
       .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || byKey(a, b));
     return (
       <div className="task-strip">
         <button className={`strip-progress ${showClosed ? 'is-on' : ''}`} onClick={() => setShowClosed(v => !v)}
-          title={showClosed ? 'Skryť uzavreté' : 'Zobraziť aj uzavreté'}>
-          <span className="prog"><span style={{ width: `${Math.round((closed / roots.length) * 100)}%` }} /></span>
+          title={showClosed ? 'Skryť uzavreté a zrušené' : 'Zobraziť aj uzavreté a zrušené'}>
+          <span className="prog"><span style={{ width: `${roots.length ? Math.round((closed / roots.length) * 100) : 0}%` }} /></span>
           {closed}/{roots.length}
         </button>
         {shown.map(t => (
-          <button key={t.id} className={`strip-chip ${panelId === t.id ? 'is-active' : ''} ${t.status === 'closed' ? 'is-closed' : ''}`}
+          <button key={t.id} className={`strip-chip ${panelId === t.id ? 'is-active' : ''} ${isDone(t) ? 'is-closed' : ''} ${t.status === 'cancelled' ? 'is-cancelled' : ''}`}
             style={{ '--c': t.color }} onClick={() => openTask(t.id)}>
             <StatusDot status={t.status} /><span className="mono">{t.id}</span><span className="strip-title">{t.title}</span>
           </button>
@@ -492,13 +672,13 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
 
   const TaskCard = ({ t, kind }) => {
     const tp = data.topics[t.topicId];
-    const comp = data.components.find(c => c.id === tp.componentId) || { name: '' };
+    const comp = data.components.find(c => c.id === tp.componentId && c.projectId === tp.projectId) || { name: '' };
     return (
       <div className={`card card-${kind}`} style={{ '--c': t.color }} onClick={() => openTask(t.id)} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') openTask(t.id); }}>
         <div className="card-top">
           <div>
             <div className="card-title"><span className="mono key">{t.id}</span> {t.title}</div>
-            <div className="muted small">{comp.name} / {tp.name}</div>
+            <div className="muted small">{project && tp.projectId !== project.id ? `${(projectOf(tp.projectId) || {}).name} · ` : ''}{comp.name} / {tp.name}</div>
           </div>
           <Avatar id={t.owner} size={26} />
         </div>
@@ -522,9 +702,27 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
       <aside className={`sidebar ${drawer ? 'is-open' : ''}`}>
         <div className="brand"><span className="logo">{APP_INITIAL}</span> {APP_NAME}</div>
         <div className="side-label">Projekt</div>
-        {data.project && <div className="project"><span className="proj-badge">{data.project.key_prefix}</span> {data.project.name}</div>}
+        <div className="project-row menu-wrap">
+          <button className="project project-btn" onClick={() => setMenu(menu === 'projects' ? null : 'projects')} aria-label="Prepnúť projekt">
+            {project ? <><span className="proj-badge">{project.key_prefix}</span> <span className="ellipsis">{project.name}</span></> : <span className="muted">Žiadny projekt</span>}
+            <Icon name="chevron" size={14} />
+          </button>
+          {project && <button className="icon-btn sm" aria-label="Nastavenia projektu" title="Nastavenia projektu" onClick={() => setModal({ type: 'project' })}><Icon name="gear" size={16} /></button>}
+          {menu === 'projects' && (
+            <div className="dropdown dd-left">
+              {data.projects.map(p => (
+                <button key={p.id} className={`dd-item ${project && p.id === project.id ? 'is-active' : ''}`} onClick={() => switchProject(p.id)}>
+                  <span className="proj-badge">{p.key_prefix}</span> <span className="ellipsis">{p.name}</span>
+                  {p.role === 'admin' && <span className="muted small">admin</span>}
+                </button>
+              ))}
+              <div className="dd-sep" />
+              <button className="dd-item" onClick={() => { setMenu(null); setModal({ type: 'newProject' }); }}><Icon name="plus" size={14} /> Nový projekt</button>
+            </div>
+          )}
+        </div>
         <nav className="tree">
-          {data.components.map(c => {
+          {projectComponents.slice().sort((a, b) => (a.virtual ? 1 : b.virtual ? -1 : a.sort - b.sort)).map(c => {
             const ts = myTopics.filter(t => t.componentId === c.id);
             if (!ts.length) return null;
             return (
@@ -542,8 +740,9 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
               </div>
             );
           })}
-          {!myTopics.length && <div className="muted small pad">Zatiaľ nie si v žiadnej téme.</div>}
-          {CAN_MESSAGE && <button className="new-topic" onClick={() => setModal({ type: 'topic' })}><Icon name="plus" size={14} /> Nová téma</button>}
+          {!myTopics.length && <div className="muted small pad">{project ? 'V tomto projekte zatiaľ nie si v žiadnej téme.' : 'Zatiaľ nie si v žiadnom projekte.'}</div>}
+          {CAN_MESSAGE && project && <button className="new-topic" onClick={() => setModal({ type: 'topic' })}><Icon name="plus" size={14} /> Nová téma</button>}
+          {isAdmin && <button className="new-topic" onClick={() => setModal({ type: 'project', tab: 'members' })}><Icon name="plus" size={14} /> Pozvať ľudí</button>}
         </nav>
         <div className="side-bottom">
           {(live !== 'live' || stale) && (
@@ -567,13 +766,13 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
           <button className="icon-btn only-mobile" aria-label="Menu" onClick={() => setDrawer(true)}><Icon name="menu" /></button>
           {view === 'topic' && topic ? (
             <div className="title-block">
-              <div className="crumb">{data.project ? data.project.name : ''} / {(data.components.find(c => c.id === topic.componentId) || { name: '' }).name}</div>
+              <div className="crumb">{(projectOf(topic.projectId) || {}).name || ''} / {(data.components.find(c => c.id === topic.componentId && c.projectId === topic.projectId) || { name: '' }).name}{topic.archived ? ' · archivovaná' : ''}</div>
               <h1>{topic.name}</h1>
             </div>
           ) : view === 'mytasks' ? (
-            <div className="title-block"><div className="crumb">Naprieč všetkými témami</div><h1>Moje úlohy</h1></div>
+            <div className="title-block"><div className="crumb">Naprieč všetkými témami{data.projects.length > 1 ? ' a projektmi' : ''}</div><h1>Moje úlohy</h1></div>
           ) : (
-            <div className="title-block"><div className="crumb">{data.project ? data.project.name : ''}</div><h1>Vitaj, {uname(me)}</h1></div>
+            <div className="title-block"><div className="crumb">{project ? project.name : ''}</div><h1>Vitaj, {uname(me)}</h1></div>
           )}
           <div className="topbar-right">
             {view === 'topic' && topic && (
@@ -582,7 +781,21 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
                 {topic.members.length > 5 && <span className="more">+{topic.members.length - 5}</span>}
               </button>
             )}
-            <button className="icon-btn" aria-label="Pomocník" onClick={() => setModal({ type: 'help' })}><Icon name="help" /></button>
+            {view === 'topic' && topic && isMember && canManageTopic(topic) && (
+              <div className="menu-wrap">
+                <button className="icon-btn" aria-label="Akcie témy" onClick={() => setMenu(menu === 'topic' ? null : 'topic')}><Icon name="more" /></button>
+                {menu === 'topic' && (
+                  <div className="dropdown">
+                    {!topic.archived && <button className="dd-item" onClick={() => { setMenu(null); setModal({ type: 'topicEdit' }); }}><Icon name="edit" size={14} /> Upraviť tému</button>}
+                    <button className="dd-item" onClick={() => { setMenu(null); setModal({ type: 'members' }); }}><Icon name="plus" size={14} /> Členovia témy</button>
+                    <button className="dd-item" disabled={busy} onClick={() => doTopicArchive(!topic.archived)}><Icon name="archive" size={14} /> {topic.archived ? 'Obnoviť z archívu' : 'Archivovať'}</button>
+                    <div className="dd-sep" />
+                    <button className="dd-item danger" onClick={() => { setMenu(null); setModal({ type: 'topicDelete' }); }}><Icon name="trash" size={14} /> Zmazať tému…</button>
+                  </div>
+                )}
+              </div>
+            )}
+            <button className="icon-btn hide-mobile" aria-label="Pomocník" onClick={() => setModal({ type: 'help' })}><Icon name="help" /></button>
             <div className="menu-wrap">
               <button className="icon-btn" aria-label="Notifikácie" onClick={() => setMenu(menu === 'bell' ? null : 'bell')}>
                 <Icon name="bell" />{unread > 0 && <span className="bell-dot">{unread}</span>}
@@ -607,6 +820,11 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
                 <div className="dropdown">
                   <div className="dd-head"><span><b>{uname(me)}</b><br /><span className="muted small">{session.user.email}</span></span></div>
                   <div className="dd-sep" />
+                  <button className="dd-item" onClick={() => { setMenu(null); setModal({ type: 'profile' }); }}>Môj profil</button>
+                  {project && <button className="dd-item" onClick={() => { setMenu(null); setModal({ type: 'project' }); }}>Nastavenia projektu</button>}
+                  <button className="dd-item" onClick={() => { setMenu(null); setModal({ type: 'newProject' }); }}>Nový projekt</button>
+                  <button className="dd-item" onClick={() => { setMenu(null); setModal({ type: 'help' }); }}>Pomocník</button>
+                  <div className="dd-sep" />
                   <button className="dd-item" onClick={() => { setMenu(null); signOut(); }}>Odhlásiť sa</button>
                 </div>
               )}
@@ -618,7 +836,9 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
         {view === 'topic' && !topic && (
           <section className="chat"><div className="empty big-empty">
             <p><b>Zatiaľ tu nie je žiadna téma, v ktorej si členom.</b></p>
-            <p>Založ ju tlačidlom <b>+ Nová téma</b> vľavo, alebo počkaj, kým ťa niekto pridá.</p>
+            {project
+              ? <p>Založ ju tlačidlom <b>+ Nová téma</b> vľavo, alebo počkaj, kým ťa niekto pridá.{isAdmin && <> Kolegov pozveš cez <button className="link" onClick={() => setModal({ type: 'project', tab: 'members' })}>Pozvať ľudí</button>.</>}</p>
+              : <p>Založ si <button className="link" onClick={() => setModal({ type: 'newProject' })}>nový projekt</button> alebo počkaj, kým ťa niekto pozve.</p>}
           </div></section>
         )}
 
@@ -640,7 +860,12 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
               )}
               {buildTimeline(topicMessages).map(row => <TimelineRow key={row.key} row={row} focus={focus} />)}
             </div>
-            {isMember ? (
+            {topic.archived ? (
+              <div className="readonly archived-bar">
+                <span>Téma je archivovaná – dá sa len čítať.</span>
+                {isMember && canManageTopic(topic) && <button className="btn btn-sm" disabled={busy} onClick={() => doTopicArchive(false)}>Obnoviť</button>}
+              </div>
+            ) : isMember ? (
               <Composer
                 members={memberIds} taskList={topicTasks} draft={draft} setDraft={setDraft} inputRef={mainInput}
                 context={ctxTask} onClearContext={() => setCtxId(null)} disabled={!CAN_MESSAGE}
@@ -690,13 +915,14 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
         const kids = childrenOf(data, t.id);
         const conv = [...data.messages, ...pending].filter(m => m.topicId === t.topicId && m.taskId === t.id);
         const closer = closerOf(t, data);
-        const canAddSub = CAN_TASKS && t.owner === me && t.status !== 'closed';
+        const canAddSub = CAN_TASKS && t.owner === me && isOpen(t) && canWrite;
         return (
           <aside className="panel" style={{ '--c': t.color }}>
             <div className="panel-head">
               <button className="icon-btn only-mobile" aria-label="Späť" onClick={() => setPanelId(null)}><Icon name="back" /></button>
               <span className="swatch" />
-              <div className="panel-title"><span className="mono">{t.id}</span> {t.title}</div>
+              <div className={`panel-title ${t.status === 'cancelled' ? 'is-cancelled' : ''}`}><span className="mono">{t.id}</span> {t.title}</div>
+              <TaskMenu t={t} />
               <button className="icon-btn hide-mobile" aria-label="Zavrieť" onClick={() => setPanelId(null)}><Icon name="close" /></button>
             </div>
             <div className="panel-scroll">
@@ -708,6 +934,9 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
               </div>
               {t.returnReason && t.status === 'open' && <div className="reason big">↩ Vrátené: {t.returnReason} <span className="muted">– {uname(t.returnedBy)}</span></div>}
               {t.status === 'review' && waitLabel(t) && <div className="wait-tag big">⏳ {waitLabel(t)} na kontrole</div>}
+              {t.status === 'cancelled' && (
+                <div className="closed-note is-cancelled">✕ Zrušil(a) {uname(t.cancelledBy)}{t.cancelReason ? <> – „{t.cancelReason}“</> : ''}</div>
+              )}
               {t.status === 'closed' && (
                 <div className={`closed-note ${t.applause ? 'has-applause' : ''}`}>
                   {t.applause ? '👏 ' : '✔ '}Uzavrel(a) {uname(t.closedBy)}{t.closeNote ? <> – „{t.closeNote}“</> : ''}
@@ -722,15 +951,16 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
               {kids.length === 0 && <div className="muted small">Žiadne podúlohy. {canAddSub ? 'Napíš „+ názov @meno“ do poľa nižšie.' : ''}</div>}
               <div className="subs">
                 {kids.map(k => (
-                  <div key={k.id} className={`sub ${k.status === 'closed' ? 'is-closed' : ''} ${flash === k.id ? 'is-flash' : ''}`}>
-                    <span className={`sub-ic st-${k.status}`}>{k.status === 'closed' ? <Icon name="check" size={12} /> : null}</span>
+                  <div key={k.id} className={`sub ${isDone(k) ? 'is-closed' : ''} ${flash === k.id ? 'is-flash' : ''}`}>
+                    <span className={`sub-ic st-${k.status}`}>{k.status === 'closed' ? <Icon name="check" size={12} /> : k.status === 'cancelled' ? <Icon name="close" size={12} /> : null}</span>
                     <div className="sub-main">
                       <div className="sub-title"><span className="mono">{k.id}</span> {k.title}</div>
                       <div className="muted small row-ic">@{uname(k.owner)} {dueField(k, true)}</div>
                       {k.returnReason && k.status === 'open' && <div className="reason">↩ {k.returnReason} <span className="muted">– {uname(k.returnedBy)}</span></div>}
+                      {k.status === 'cancelled' && k.cancelReason && <div className="muted small">✕ {k.cancelReason}</div>}
                       <ItemActions t={k} compact />
                     </div>
-                    <StatusPill status={k.status} />
+                    <div className="sub-side"><StatusPill status={k.status} /><TaskMenu t={k} small /></div>
                   </div>
                 ))}
               </div>
@@ -749,13 +979,14 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
                     <div key={m.id} className="conv-msg">
                       <Avatar id={m.author} size={24} />
                       <div><div className="msg-meta"><b>{uname(m.author)}</b> <span className="muted">{m.time}</span></div>
-                        <div className="msg-text"><RichText text={m.text} tasks={data.tasks} onTask={openTask} /></div></div>
+                        {m.deleted ? <div className="msg-text msg-deleted">Správa bola zmazaná.</div>
+                          : <div className="msg-text"><RichText text={m.text} tasks={data.tasks} onTask={openTask} />{m.edited && <span className="edited"> (upravené)</span>}</div>}</div>
                     </div>
                   );
                 })}
               </div>
             </div>
-            {isMember && t.status !== 'closed' && (
+            {canWrite && isOpen(t) && (
               <Composer
                 members={memberIds} taskList={topicTasks} draft={panelDraft} setDraft={setPanelDraft} inputRef={panelInput}
                 context={t} contextFixed disabled={!CAN_MESSAGE}
@@ -786,10 +1017,63 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
         </div>
       )}
       {modal && modal.type === 'topic' && (
-        <TopicModal me={me} components={data.components} busy={busy} onCancel={() => setModal(null)} onCreate={doCreateTopic} />
+        <TopicModal me={me} components={realComponents} people={people} busy={busy} onCancel={() => setModal(null)} onCreate={doCreateTopic} />
       )}
       {modal && modal.type === 'members' && topic && (
-        <MembersModal topic={topic} me={me} busy={busy} onClose={() => setModal(null)} onAdd={u => doMember('add', u)} onRemove={u => doMember('remove', u)} />
+        <MembersModal topic={topic} me={me} people={projectPeople(data, topic.projectId)} canManage={canManageTopic(topic)} busy={busy}
+          onClose={() => setModal(null)} onAdd={u => doMember('add', u)} onRemove={u => doMember('remove', u)} />
+      )}
+      {modal && modal.type === 'topicEdit' && topic && (
+        <TopicEditModal topic={topic} components={data.components.filter(c => c.projectId === topic.projectId && !c.virtual).sort((a, b) => a.sort - b.sort)}
+          busy={busy} onCancel={() => setModal(null)} onSave={doTopicEdit} />
+      )}
+      {modal && modal.type === 'topicDelete' && topic && (
+        <DeleteTopicModal topic={topic} openCount={topicTasks.filter(isOpen).length} busy={busy}
+          onCancel={() => setModal(null)} onArchive={() => doTopicArchive(true)} onDelete={doTopicDelete} />
+      )}
+      {modal && modal.type === 'project' && project && (
+        <ProjectModal key={project.id} project={project} data={data} me={me} busy={busy} act={projAct} initialTab={modal.tab}
+          onClose={() => setModal(null)} />
+      )}
+      {modal && modal.type === 'newProject' && (
+        <NewProjectModal busy={busy} existing={data.projects.map(p => p.key_prefix)} onCancel={() => setModal(null)} onCreate={doCreateProject} />
+      )}
+      {modal && modal.type === 'profile' && (
+        <ProfileModal me={me} email={session.user.email} busy={busy} onCancel={() => setModal(null)} onSave={doProfile} />
+      )}
+      {modal && modal.type === 'renameTask' && data.tasks[modal.id] && (
+        <TextModal title={`Premenovať ${modal.id}`} label="Názov" initial={data.tasks[modal.id].title} busy={busy}
+          onCancel={() => setModal(null)} onSave={v => doRename(data.tasks[modal.id], v)} />
+      )}
+      {modal && modal.type === 'reassign' && data.tasks[modal.id] && (() => {
+        const t = data.tasks[modal.id];
+        const mySubs = t.parentId ? 0 : childrenOf(data, t.id).filter(k => isOpen(k) && k.owner === t.owner).length;
+        return <ReassignModal t={t} me={me} members={data.topics[t.topicId].members} mySubs={mySubs} busy={busy}
+          onCancel={() => setModal(null)} onSave={(to, note, mv) => doReassign(t, to, note, mv)} />;
+      })()}
+      {modal && modal.type === 'cancel' && data.tasks[modal.id] && (
+        <TextModal title={`Zrušiť ${modal.id} ${data.tasks[modal.id].title}?`} label="Dôvod (povinný)" placeholder="Napr. už netreba, duplicitné s FD-8" danger
+          hint={`Zrušená úloha sa neráta do pokroku témy a ${uname(data.tasks[modal.id].owner)} dostane notifikáciu. Neskôr ju môžeš znovu otvoriť.`}
+          submitLabel="Zrušiť úlohu" busy={busy} onCancel={() => setModal(null)} onSave={v => doCancel(data.tasks[modal.id], v)} />
+      )}
+      {modal && modal.type === 'confirmCancel' && data.tasks[modal.id] && (
+        <Modal onClose={() => setModal(null)} title={`Zrušiť ${modal.id}?`}>
+          <p>Úloha má {modal.count} {plural(modal.count, 'otvorenú podúlohu', 'otvorené podúlohy', 'otvorených podúloh')}. Zrušia sa spolu s ňou.</p>
+          <div className="modal-actions"><button className="btn" onClick={() => setModal(null)}>Späť</button>
+            <button className="btn btn-danger" disabled={busy} onClick={() => doCancel(data.tasks[modal.id], modal.reason, true)}>Zrušiť všetko</button></div>
+        </Modal>
+      )}
+      {modal && modal.type === 'reopen' && data.tasks[modal.id] && (
+        <TextModal title={`Znovu otvoriť ${modal.id} ${data.tasks[modal.id].title}`} label="Dôvod (povinný)" placeholder="Napr. chyba sa vrátila"
+          hint={`Úlohu bude znova riešiť ${uname(data.tasks[modal.id].owner)} – uvidí ju v Moje úlohy → Vrátené mne.`}
+          submitLabel="Znovu otvoriť" busy={busy} onCancel={() => setModal(null)} onSave={v => doReopen(data.tasks[modal.id], v)} />
+      )}
+      {modal && modal.type === 'deleteMsg' && (
+        <Modal onClose={() => setModal(null)} title="Zmazať správu?">
+          <p>V chate ostane len poznámka „Správa bola zmazaná“.</p>
+          <div className="modal-actions"><button className="btn" onClick={() => setModal(null)}>Zrušiť</button>
+            <button className="btn btn-danger" disabled={busy} onClick={() => doMsgDelete(modal.id)}>Zmazať</button></div>
+        </Modal>
       )}
       {modal && modal.type === 'help' && (
         <Modal wide onClose={() => { setModal(null); setHelpSeen(); }} title={`Ako funguje ${APP_NAME}`}>
@@ -799,6 +1083,8 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
             <li><b>Moje úlohy</b> vľavo dole: čo riešiš, čo čaká na tvoju kontrolu, čo ti vrátili a na čo čakáš.</li>
             <li><b>Uzatvára ten, kto zadal:</b> riešiteľ označí Hotovo → úloha ide na kontrolu zadávateľovi, ten ju uzavrie (riešiteľ dostane 👏) alebo vráti s dôvodom – tomu istému alebo inému členovi. Zakladateľ témy môže zastúpiť.</li>
             <li><b>Zvonček</b> ukazuje, čo sa týka teba: označenie, priradenie, správa k tvojej úlohe, úloha na tvoju kontrolu, vrátenie, zmena termínu. 👏 príde potichu.</li>
+            <li><b>Menu ⋯</b> pri úlohe: premenovať, odovzdať inému, stiahnuť z kontroly, zrušiť (už netreba) alebo znovu otvoriť – ponúkne len to, čo smieš. Pri vlastnej správe ⋯ → upraviť / zmazať.</li>
+            <li><b>Projekty</b> prepneš vľavo hore. ⚙ otvorí nastavenia projektu: členovia a pozvánky, komponenty, archív tém. Pozývať ľudí a spravovať komponenty môže admin projektu.</li>
             <li>Na mobile si aplikáciu pridaj na plochu: Safari → Zdieľať → <b>Pridať na plochu</b> (Android: menu → Inštalovať aplikáciu).</li>
           </ol>
           <table className="cheat"><tbody>

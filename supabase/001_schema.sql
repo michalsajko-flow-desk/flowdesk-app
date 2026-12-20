@@ -226,7 +226,7 @@ declare inv public.project_invites;
 begin
   select * into inv from public.project_invites where email = lower(new.email);
   if not found then
-    raise exception 'FlowDesk: e-mail % nie je pozvaný', new.email;
+    raise exception 'Chatdone: e-mail % nie je pozvaný', new.email;
   end if;
   insert into public.profiles (id, email, display_name, color)
   values (new.id, lower(new.email), inv.display_name, inv.color);

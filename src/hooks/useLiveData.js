@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase.js';
 import { loadAll } from '../api/load.js';
 import { setPeople } from '../lib/people.js';
 
-const TABLES = ['messages', 'tasks', 'topics', 'topic_members', 'notifications'];
+const TABLES = ['messages', 'tasks', 'topics', 'topic_members', 'notifications', 'projects', 'project_members', 'components', 'profiles', 'project_invites'];
 
 // Loads the user's data, keeps it fresh through Supabase Realtime and reloads
 // whenever the app comes back to the foreground (iOS suspends the websocket).

@@ -9,7 +9,7 @@
 4. Obnov stránku aplikácie.
 
 ## Testovací zoznam
-- [ ] **Prihlásenie na PC:** e-mail → príde e-mail „FlowDesk – prihlasovací kód“ → zadáš kód → otvorí sa aplikácia.
+- [ ] **Prihlásenie na PC:** e-mail → príde e-mail „Chatdone – prihlasovací kód“ → zadáš kód → otvorí sa aplikácia.
 - [ ] **Prihlásenie na mobile:** to isté na iPhone (kód sa dá vložiť z návrhu klávesnice, po 6. číslici sa prihlási sám).
 - [ ] **Nepozvaný e-mail:** napr. tvoj iný e-mail → hláška „Tento e-mail nie je pozvaný…“ a kód nepríde.
 - [ ] **Zlý kód:** zadaj 123456 → hláška „Kód nesedí alebo už vypršal…“.

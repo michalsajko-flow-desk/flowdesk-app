@@ -24,9 +24,9 @@ Aplikácia je zatiaľ prototyp (localStorage) – napojenie na databázu príde 
 ## 4. Prihlásenie 6-miestnym kódom (3 min)
 1. **Authentication → Sign In / Providers → Email**: Email zapnutý. **Confirm email** môže zostať zapnuté. Ak je tam pole **Email OTP Length**, nastav **6**. Uložiť.
 2. **Authentication → Emails → Templates**. Kód musí byť v **dvoch** šablónach (prvé prihlásenie = registrácia, ďalšie = magic link):
-   - **Confirm signup** → Subject: `FlowDesk – prihlasovací kód` → Body:
+   - **Confirm signup** → Subject: `Chatdone – prihlasovací kód` → Body:
      ```html
-     <h2>Prihlásenie do FlowDesk</h2>
+     <h2>Prihlásenie do Chatdone</h2>
      <p>Tvoj kód: <strong style="font-size:24px;letter-spacing:4px">{{ .Token }}</strong></p>
      <p>Kód platí 1 hodinu. Ak si oň nežiadal(a), e-mail ignoruj.</p>
      ```

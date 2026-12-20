@@ -2,7 +2,7 @@
 // Pure – no network – so it can be tested with plain Node.
 import { fmtDbDate, timeOf } from '../lib/format.js';
 
-const NO_COMPONENT = '__none';
+export const NO_COMPONENT = '__none';
 
 function systemText(meta, t, actorName, nameOf) {
   const label = t ? `${t.id} ${t.title}` : '';
@@ -13,11 +13,21 @@ function systemText(meta, t, actorName, nameOf) {
     case 'due_changed': return `${label}: termín ${fmtDbDate(meta.to) || 'zrušený'}${meta.from ? ` (predtým ${fmtDbDate(meta.from)})` : ''} · ${actorName}`;
     case 'member_added': return `${actorName} pridal(a) do témy: ${nameOf(meta.user)}`;
     case 'member_removed': return `${nameOf(meta.user)} už nie je členom témy · ${actorName}`;
+    case 'topic_renamed': return `${actorName} premenoval(a) tému: ${meta.from} → ${meta.to}`;
+    case 'topic_moved': return `${actorName} presunul(a) tému do komponentu ${meta.to || 'Bez komponentu'}`;
+    case 'topic_archived': return `${actorName} archivoval(a) tému`;
+    case 'topic_restored': return `${actorName} obnovil(a) tému z archívu`;
+    case 'renamed': return `${t ? t.id : ''} premenovaná: „${meta.from}“ → „${meta.to}“ · ${actorName}`;
+    case 'cancelled': return `${label} zrušená: „${meta.reason}“ · ${actorName}`;
+    case 'reopened': return `${label} znovu otvorená: „${meta.reason}“ · ${actorName}`;
+    case 'withdrawn': return `${label} stiahnutá z kontroly · ${actorName}`;
+    case 'handed_over': return `${actorName} odovzdal(a) ${t ? t.id : ''} → ${nameOf(meta.to)}${meta.note ? ` – „${meta.note}“` : ''}`;
+    case 'reassigned': return `${actorName} preradil(a) ${t ? t.id : ''}: ${nameOf(meta.from)} → ${nameOf(meta.to)}${meta.note ? ` – „${meta.note}“` : ''}`;
     default: return `${meta.event || 'udalosť'} · ${actorName}`;
   }
 }
 
-function notifText(n, t, actorName, topicName) {
+function notifText(n, t, actorName, topicName, nameOf) {
   const label = t ? `${t.id} ${t.title}` : '';
   switch (n.type) {
     case 'mention': return `${actorName} ťa označil(a) v ${t ? t.id : topicName}`;
@@ -27,6 +37,12 @@ function notifText(n, t, actorName, topicName) {
     case 'returned': return `${actorName} ti vrátil(a) ${t ? t.id : ''}: ${n.body || ''}`;
     case 'closed': return `👏 ${actorName} uzavrel(a) ${label}`;
     case 'due_changed': return `${actorName} zmenil(a) termín ${label}`;
+    case 'cancelled': return `${actorName} zrušil(a) ${label}: ${n.body || ''}`;
+    case 'reopened': return `${actorName} znovu otvoril(a) ${label}: ${n.body || ''}`;
+    case 'withdrawn': return `${actorName} stiahol/stiahla z kontroly ${label}`;
+    case 'reassigned':
+      if (t && t.owner === n.userId) return `${actorName} ti odovzdal(a) ${label}${n.body ? ` – ${n.body}` : ''}`;
+      return `${actorName} odovzdal(a) ${label}${t ? ` → ${nameOf(t.owner)}` : ''}${n.body ? ` – ${n.body}` : ''}`;
     default: return `${actorName}: ${n.body || n.type}`;
   }
 }
@@ -36,14 +52,27 @@ export function mapData(raw, meId) {
   for (const p of raw.profiles) people[p.id] = { id: p.id, name: p.display_name, email: p.email, color: p.color };
   const nameOf = id => (people[id] ? people[id].name : 'Neznámy');
 
-  const project = raw.projects[0] || null;
+  const projectMembers = (raw.projectMembers || []).map(m => ({ projectId: m.project_id, userId: m.user_id, role: m.role }));
+  const projects = raw.projects.map(p => ({
+    id: p.id, name: p.name, key_prefix: p.key_prefix,
+    role: (projectMembers.find(m => m.projectId === p.id && m.userId === meId) || {}).role || 'member',
+  }));
+  // first project = default; the workspace switches between projects
+  const project = projects[0] || null;
+  const invites = (raw.invites || []).map(i => ({ email: i.email, projectId: i.project_id, name: i.display_name, color: i.color, role: i.role }));
 
-  const components = raw.components.map(c => ({ id: c.id, name: c.name }));
-  if (raw.topics.some(t => !t.component_id)) components.push({ id: NO_COMPONENT, name: 'Bez komponentu' });
+  // components carry their project; „Bez komponentu“ is a virtual group per project
+  const components = raw.components.map(c => ({ id: c.id, projectId: c.project_id, name: c.name, sort: c.sort }));
+  for (const p of projects) {
+    if (raw.topics.some(t => t.project_id === p.id && !t.component_id)) components.push({ id: NO_COMPONENT, projectId: p.id, name: 'Bez komponentu', virtual: true });
+  }
 
   const topics = {};
   for (const t of raw.topics) {
-    topics[t.id] = { id: t.id, name: t.name, componentId: t.component_id || NO_COMPONENT, founder: t.founder_id, members: [], joinedAt: 0, lastReadAt: 0 };
+    topics[t.id] = {
+      id: t.id, name: t.name, projectId: t.project_id, componentId: t.component_id || NO_COMPONENT, founder: t.founder_id,
+      archived: !!t.archived_at, members: [], joinedAt: 0, lastReadAt: 0,
+    };
   }
   for (const m of raw.members.slice().sort((a, b) => (a.added_at < b.added_at ? -1 : 1))) {
     if (!topics[m.topic_id]) continue;
@@ -65,6 +94,7 @@ export function mapData(raw, meId) {
       status: t.status, due: fmtDbDate(t.due_date), dueDate: t.due_date,
       parentId: t.parent_id ? keyOf[t.parent_id] : null, color: t.color,
       returnReason: t.status === 'open' ? t.return_reason : null, returnedBy: t.returned_by,
+      cancelReason: t.cancel_reason || null, cancelledBy: t.cancelled_by || null,
       applause: t.applause, closeNote: t.close_note, closedBy: t.closed_by,
       reviewAt: t.review_at ? new Date(t.review_at).getTime() : null,
       closedAt: t.closed_at ? new Date(t.closed_at).getTime() : null,
@@ -79,7 +109,7 @@ export function mapData(raw, meId) {
       const ref = m.ref_task_id ? tasks[keyOf[m.ref_task_id]] : null;
       return { ...base, kind: 'system', event: m.meta.event, text: systemText(m.meta || {}, ref, nameOf(m.author_id), nameOf) };
     }
-    return { ...base, kind: 'msg', text: m.body };
+    return { ...base, kind: 'msg', text: m.body, edited: !!m.edited_at, deleted: !!m.deleted_at };
   });
 
   const notifications = raw.notifications.map(n => {
@@ -88,10 +118,10 @@ export function mapData(raw, meId) {
     return {
       id: n.id, userId: n.user_id, topicId: n.topic_id, taskId: t ? t.id : null, silent: n.silent,
       read: !!n.read_at, at, time: timeOf(at),
-      text: notifText(n, t, nameOf(n.actor_id), topics[n.topic_id] ? topics[n.topic_id].name : ''),
+      text: notifText(n, t, nameOf(n.actor_id), topics[n.topic_id] ? topics[n.topic_id].name : '', nameOf),
     };
   }).reverse(); // oldest first, like the prototype
 
-  return { people, project, components, topics, tasks, messages, notifications, me: meId };
+  return { people, project, projects, projectMembers, invites, components, topics, tasks, messages, notifications, me: meId };
 }
 

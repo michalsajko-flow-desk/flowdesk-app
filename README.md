@@ -1,15 +1,17 @@
-# Chatdone – MVP (pôvodne FlowDesk)
+# Chatdone – MVP
 
 Chat-first správa úloh: Projekt → Komponent → Téma (hlavný chat) → Úloha (vedľajší chat) → Podúloha. Uzatvára ten, kto zadal.
 
 - **Stack:** React 18 + Vite 5, Supabase (Postgres, Auth, Realtime, RLS), Netlify z GitHubu.
 - **Prototyp (referencia):** `michalsajko-flow-desk/flowdesk-prototyp` → https://endearing-mermaid-b17529.netlify.app
-- **Plán a špecifikácia:** v claude.ai projekte „FlowDesk SaaS“ (`flowdesk/mvp/plan-implementacie.md`, `flowdesk/02-specifikacia.md`).
+- **Plán a špecifikácia:** v claude.ai projekte o Chatdone (`flowdesk/mvp/plan-implementacie.md`, `flowdesk/02-specifikacia.md`).
 
 ## Štruktúra
 ```
 supabase/001_schema.sql   schéma, RLS, RPC funkcie (spustiť raz na prázdnom projekte)
 supabase/002_seed.sql     projekt Pilot, komponenty, pozvánky (e-maily nahradiť)
+supabase/006_beta.sql     beta: projekty, pozvánky z aplikácie, roly, komponenty, úpravy tém/úloh/správ, profil
+docs/faza-7-beta.md       čo prinieslo 006, poradie nasadenia, testovací zoznam
 src/lib/supabase.js       klient Supabase (premenné VITE_*)
 src/Diag.jsx              /?diag – kontrola spojenia so Supabase
 src/App.jsx …             UI z prototypu (od fázy 1 sa delí na moduly)

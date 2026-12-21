@@ -57,31 +57,100 @@ export function dayLabel(at) {
 const GROUP_MS = 5 * 60 * 1000;
 const isNear = (a, b) => Math.abs(b.at - a.at) <= GROUP_MS;
 
-/* turns raw messages into rows: day separators, merged task events, grouped messages */
-export function buildTimeline(msgs) {
+// Status events stay visible; the rest are "minor" (termín, členovia, premenovanie…) and get bundled.
+export const KEY_EVENTS = new Set(['review', 'closed', 'returned', 'cancelled', 'reopened']);
+// Edits right after creation are already shown by the creation row (it shows the current title and due date).
+const ABSORBED_AFTER_CREATE = new Set(['due_changed', 'renamed']);
+const refOf = m => m.refId || m.taskId || null;
+
+/*
+ * Turns raw messages into rows of the main chat:
+ *  - day separators (only for days that have something to show)
+ *  - task creations by one author close together → one row
+ *  - termín / premenovanie right after creation → hidden (the creation row shows the result)
+ *  - closed / cancelled task → its whole history collapses into one summary row (expandable)
+ *  - consecutive events of one task within 5 min → one row with steps (na kontrolu → uzavretá)
+ *  - 2+ minor events in a row → one bundle row (expandable)
+ *  - mode 'messages' → only people's messages
+ * opts: { tasks: { [key]: task }, mode: 'all' | 'messages', focus: task key whose history stays expanded }
+ */
+export function buildTimeline(msgs, opts = {}) {
+  const { tasks = {}, mode = 'all', focus = null } = opts;
+
+  // 1) edits absorbed by the creation row
+  const createdOf = {};
+  for (const m of msgs) if (m.kind === 'created' && m.refId) createdOf[m.refId] = m;
+  const absorbed = new Set();
+  for (const m of msgs) {
+    if (m.kind !== 'system' || !ABSORBED_AFTER_CREATE.has(m.event)) continue;
+    const c = createdOf[refOf(m)];
+    if (c && c.author === m.author && m.at >= c.at && m.at - c.at <= GROUP_MS) absorbed.add(m.id);
+  }
+
+  // 2) finished tasks: the last closing event stands for the whole history
+  const finalOf = {};
+  for (const m of msgs) {
+    const ref = refOf(m);
+    if (m.kind !== 'system' || !ref || !(m.event === 'closed' || m.event === 'cancelled')) continue;
+    const t = tasks[ref];
+    if (t && t.status === m.event) finalOf[ref] = m;
+  }
+  const history = {};
+  const hidden = new Set();
+  for (const m of msgs) {
+    if (m.kind !== 'created' && m.kind !== 'system') continue;
+    const ref = refOf(m);
+    if (!ref || !finalOf[ref] || finalOf[ref] === m || ref === focus) continue;
+    hidden.add(m.id);
+    (history[ref] = history[ref] || []).push(m);
+  }
+
+  // 3) rows
   const rows = [];
   let lastDay = null;
   let prevMsg = null;
-  for (const m of msgs) {
+  const push = (m, row) => {
     const day = new Date(m.at).toDateString();
-    if (day !== lastDay) {
-      rows.push({ type: 'day', key: 'day-' + day, label: dayLabel(m.at) });
-      lastDay = day; prevMsg = null;
-    }
-    const last = rows[rows.length - 1];
-    if (m.kind === 'created') {
-      if (last && last.type === 'created' && last.author === m.author && isNear(last.items[last.items.length - 1], m)) last.items.push(m);
-      else rows.push({ type: 'created', key: m.id, author: m.author, items: [m] });
-      prevMsg = null;
-    } else if (m.kind === 'system') {
-      rows.push({ type: 'system', key: m.id, m });
-      prevMsg = null;
-    } else {
-      rows.push({ type: 'msg', key: m.id, m, cont: !!(prevMsg && prevMsg.author === m.author && isNear(prevMsg, m)) });
+    if (day !== lastDay) { rows.push({ type: 'day', key: 'day-' + day, label: dayLabel(m.at) }); lastDay = day; prevMsg = null; }
+    rows.push(row);
+  };
+  for (const m of msgs) {
+    if (m.kind === 'msg') {
+      const day = new Date(m.at).toDateString();
+      const cont = !!(day === lastDay && prevMsg && prevMsg.author === m.author && isNear(prevMsg, m));
+      push(m, { type: 'msg', key: m.id, m, cont });
       prevMsg = m;
+      continue;
     }
+    if (mode === 'messages' || hidden.has(m.id) || absorbed.has(m.id)) continue;   // hidden events don't break message grouping
+    const last = rows[rows.length - 1];
+    const sameDay = new Date(m.at).toDateString() === lastDay;
+    if (m.kind === 'created') {
+      if (sameDay && last && last.type === 'created' && last.author === m.author && isNear(last.items[last.items.length - 1], m)) last.items.push(m);
+      else push(m, { type: 'created', key: m.id, author: m.author, items: [m] });
+    } else {
+      const ref = refOf(m);
+      if (ref && finalOf[ref] === m && ref !== focus) {
+        push(m, { type: 'summary', key: m.id, m, ref, history: history[ref] || [] });
+      } else if (sameDay && ref && last && last.type === 'sys' && last.ref === ref && isNear(last.items[last.items.length - 1], m)) {
+        last.items.push(m);
+        last.minor = last.minor && !KEY_EVENTS.has(m.event);
+      } else {
+        push(m, { type: 'sys', key: m.id, ref, items: [m], minor: !KEY_EVENTS.has(m.event) });
+      }
+    }
+    prevMsg = null;
   }
-  return rows;
+
+  // 4) bundle runs of minor events
+  const out = [];
+  for (let i = 0; i < rows.length;) {
+    let j = i;
+    while (j < rows.length && rows[j].type === 'sys' && rows[j].minor) j++;
+    if (j - i >= 2) { out.push({ type: 'bundle', key: 'b-' + rows[i].key, rows: rows.slice(i, j) }); i = j; }
+    else { out.push(rows[i]); i++; }
+  }
+  return out;
 }
 
 // "+ Pripraviť ponuku @Jana pi" / "@Jana + Pripraviť ponuku pi"

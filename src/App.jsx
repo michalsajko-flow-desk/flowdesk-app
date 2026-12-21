@@ -27,10 +27,19 @@ const SOON = { tasks: 'Vytváranie úloh príde vo fáze 3.', states: 'Hotovo, u
 
 const HELP_KEY = 'fd-help-seen-v3';
 const PROJECT_KEY = 'cd-project';
+const FEED_KEY = 'cd-feed-mode';
+const savedFeedMode = () => { try { return localStorage.getItem(FEED_KEY) === 'messages' ? 'messages' : 'all'; } catch (e) { return 'all'; } };
+const rememberFeedMode = v => { try { localStorage.setItem(FEED_KEY, v); } catch (e) { /* ignore */ } };
 const lastProject = () => { try { return localStorage.getItem(PROJECT_KEY); } catch (e) { return null; } };
 const rememberProject = id => { try { localStorage.setItem(PROJECT_KEY, id); } catch (e) { /* ignore */ } };
 const helpSeen = () => { try { return !!localStorage.getItem(HELP_KEY); } catch (e) { return true; } };
 const setHelpSeen = () => { try { localStorage.setItem(HELP_KEY, '1'); } catch (e) { /* ignore */ } };
+const EV_KIND = { closed: 'closed', returned: 'returned', review: 'review', cancelled: 'cancelled', reopened: 'returned' };
+const EV_ICON = {
+  closed: 'check', returned: 'ret', review: 'review', due_changed: 'calendar', member_added: 'plus', member_removed: 'close',
+  cancelled: 'close', reopened: 'ret', withdrawn: 'ret', renamed: 'edit', handed_over: 'ret', reassigned: 'ret',
+  topic_renamed: 'edit', topic_moved: 'folder', topic_archived: 'archive', topic_restored: 'archive',
+};
 let uidC = 0;
 const newId = p => `${p}${Date.now().toString(36)}${(uidC++).toString(36)}`;
 
@@ -103,6 +112,10 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
   const [drawer, setDrawer] = useState(false);
   const [flash, setFlash] = useState(null);
   const [showClosed, setShowClosed] = useState(false);
+  const [feedMode, setFeedMode] = useState(savedFeedMode);              // 'all' | 'messages'
+  const [openRows, setOpenRows] = useState(() => new Set());           // expanded summaries / bundles
+  const toggleRow = key => setOpenRows(prev => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  const toggleFeedMode = () => setFeedMode(v => { const n = v === 'all' ? 'messages' : 'all'; rememberFeedMode(n); return n; });
   const mainInput = useRef(null);
   const panelInput = useRef(null);
   const listRef = useRef(null);
@@ -561,7 +574,7 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
       const dim = focus && row.items.every(m => m.taskId !== focus);
       const first = tasks[0];
       return (
-        <div className={`event ${dim ? 'is-dim' : ''}`}>
+        <div className={`event is-key ${dim ? 'is-dim' : ''}`}>
           <span className="ev-ic ev-ic-new"><Icon name="plus" size={12} /></span>
           <div className="ev-body">
             {tasks.length === 1 ? (
@@ -575,27 +588,81 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
                 {tasks.map(t => <EventTask key={t.id} t={t} withTitle />)}
               </>
             )}
+            <span className="ev-time">{row.items[0].time}</span>
           </div>
-          <span className="ev-time">{row.items[0].time}</span>
         </div>
       );
     }
 
-    if (row.type === 'system') {
-      const m = row.m;
-      const dim = focus && m.taskId !== focus;
-      const kind = { closed: 'closed', returned: 'returned', review: 'review', due_changed: 'review' }[m.event] || 'review';
-      const icon = {
-        closed: 'check', returned: 'ret', review: 'review', due_changed: 'calendar', member_added: 'plus', member_removed: 'close',
-        cancelled: 'close', reopened: 'ret', withdrawn: 'ret', renamed: 'edit', handed_over: 'ret', reassigned: 'ret',
-        topic_renamed: 'edit', topic_moved: 'folder', topic_archived: 'archive', topic_restored: 'archive',
-      }[m.event] || 'review';
-      const t = m.taskId ? data.tasks[m.taskId] : null;
+    if (row.type === 'sys') {
+      const items = row.items;
+      const lastEv = items[items.length - 1];
+      const t = row.ref ? data.tasks[row.ref] : null;
+      const dim = focus && row.ref !== focus;
+      const kind = EV_KIND[lastEv.event] || 'review';
       return (
-        <div className={`event ${dim ? 'is-dim' : ''} ${t ? 'is-link' : ''}`} onClick={t ? () => openTask(t.id) : undefined}>
-          <span className={`ev-ic ev-ic-${kind}`}><Icon name={icon} size={12} /></span>
-          <div className="ev-body">{m.text.replace(/^(✔|↩)\s*/, '')}</div>
-          <span className="ev-time">{m.time}</span>
+        <div className={`event ${row.minor ? 'is-minor' : 'is-key'} ${dim ? 'is-dim' : ''}`}>
+          <span className={`ev-ic ev-ic-${kind}`}><Icon name={EV_ICON[lastEv.event] || 'review'} size={12} /></span>
+          <div className="ev-body">
+            {t && items.every(x => x.short) ? (
+              <><EventTask t={t} withTitle /> {items.map((x, i) => <span key={x.id} className="ev-step">{i > 0 && <span className="ev-arrow"> → </span>}{x.short}</span>)}</>
+            ) : items.map(x => <span key={x.id}>{x.text.replace(/^(✔|↩)\s*/, '')}</span>)}
+            <span className="ev-time">{items[0].time}</span>
+          </div>
+        </div>
+      );
+    }
+
+    if (row.type === 'summary') {
+      const m = row.m;
+      const t = data.tasks[row.ref];
+      if (!t) return null;
+      const open = openRows.has(row.key);
+      const dim = focus && row.ref !== focus;
+      return (
+        <div className={`event is-key is-summary ${dim ? 'is-dim' : ''}`}>
+          <span className={`ev-ic ev-ic-${m.event === 'cancelled' ? 'cancelled' : 'closed'}`}><Icon name={m.event === 'cancelled' ? 'close' : 'check'} size={12} /></span>
+          <div className="ev-body">
+            <EventTask t={t} withTitle /> {m.short || m.text}
+            <span className="ev-time">{m.time}</span>
+            {row.history.length > 0 && (
+              <button className="ev-toggle" onClick={() => toggleRow(row.key)} aria-expanded={open}>
+                {open ? 'skryť históriu' : `história (${row.history.length})`}<Icon name={open ? 'up' : 'down'} size={12} />
+              </button>
+            )}
+            {open && (
+              <ul className="ev-history">
+                {row.history.map(h => (
+                  <li key={h.id}><span className="ev-time">{h.time}</span> {h.kind === 'created'
+                    ? `vytvoril(a) ${uname(h.author)}${t.id === h.refId ? '' : ` (${h.refId})`}`
+                    : (h.short || h.text)}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    if (row.type === 'bundle') {
+      const open = openRows.has(row.key);
+      const n = row.rows.reduce((s, r) => s + r.items.length, 0);
+      if (open) return (
+        <div className="ev-bundle is-open">
+          {row.rows.map(r => <TimelineRow key={r.key} row={r} focus={focus} />)}
+          <button className="ev-toggle ev-bundle-close" onClick={() => toggleRow(row.key)}>zbaliť<Icon name="up" size={12} /></button>
+        </div>
+      );
+      const dim = focus && row.rows.every(r => r.ref !== focus);
+      return (
+        <div className={`event is-minor ${dim ? 'is-dim' : ''}`}>
+          <span className="ev-ic"><Icon name="more" size={12} /></span>
+          <div className="ev-body">
+            <button className="ev-toggle ev-toggle-bundle" onClick={() => toggleRow(row.key)}>
+              {n} {plural(n, 'drobná zmena', 'drobné zmeny', 'drobných zmien')}<Icon name="down" size={12} />
+            </button>
+            <span className="ev-time">{row.rows[0].items[0].time}</span>
+          </div>
         </div>
       );
     }
@@ -644,10 +711,18 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
     );
   };
 
+  /* „Len správy“ – hides task activity in the main chat (remembered per browser) */
+  const FeedToggle = () => (
+    <button className={`strip-toggle ${feedMode === 'messages' ? 'is-on' : ''}`} onClick={toggleFeedMode} aria-pressed={feedMode === 'messages'}
+      title={feedMode === 'messages' ? 'Zobraziť aj aktivitu úloh' : 'Skryť aktivitu úloh, nechať len správy'}>
+      Len správy
+    </button>
+  );
+
   /* strip of the topic's tasks under the header + progress (closed / all tasks) */
   const TaskStrip = () => {
     const all = topicTasks.filter(t => !t.parentId);
-    if (!all.length) return null;
+    if (!all.length) return topicMessages.some(m => m.kind === 'system') ? <div className="task-strip"><FeedToggle /></div> : null;
     const roots = all.filter(t => t.status !== 'cancelled');   // cancelled tasks do not count towards progress
     const closed = roots.filter(t => t.status === 'closed').length;
     const shown = all.filter(t => showClosed || isOpen(t))
@@ -666,6 +741,7 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
           </button>
         ))}
         {!shown.length && <span className="strip-empty">Všetko uzavreté</span>}
+        <FeedToggle />
       </div>
     );
   };
@@ -858,7 +934,7 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
                   <p>Napíš prvú správu alebo rovno zadaj úlohu, napr. <code>+ Pripraviť podklady @meno pi</code>.</p>
                 </div>
               )}
-              {buildTimeline(topicMessages).map(row => <TimelineRow key={row.key} row={row} focus={focus} />)}
+              {buildTimeline(topicMessages, { tasks: data.tasks, mode: feedMode, focus }).map(row => <TimelineRow key={row.key} row={row} focus={focus} />)}
             </div>
             {topic.archived ? (
               <div className="readonly archived-bar">

@@ -27,6 +27,24 @@ function systemText(meta, t, actorName, nameOf) {
   }
 }
 
+// Same event without the task reference – the UI shows the task as a chip in front of it.
+function systemShort(meta, actorName, nameOf) {
+  const note = meta.note ? ` – „${meta.note}“` : '';
+  switch (meta.event) {
+    case 'closed': return `uzavretá${meta.applause ? ' 👏' : ''} · ${actorName}${note}`;
+    case 'review': return `na kontrolu · ${actorName}${note}`;
+    case 'returned': return `vrátená → ${nameOf(meta.to)}: „${meta.reason}“ · ${actorName}`;
+    case 'due_changed': return `termín ${fmtDbDate(meta.to) || 'zrušený'}${meta.from ? ` (predtým ${fmtDbDate(meta.from)})` : ''} · ${actorName}`;
+    case 'renamed': return `premenovaná na „${meta.to}“ · ${actorName}`;
+    case 'cancelled': return `zrušená: „${meta.reason}“ · ${actorName}`;
+    case 'reopened': return `znovu otvorená: „${meta.reason}“ · ${actorName}`;
+    case 'withdrawn': return `stiahnutá z kontroly · ${actorName}`;
+    case 'handed_over': return `odovzdaná → ${nameOf(meta.to)} · ${actorName}${note}`;
+    case 'reassigned': return `preradená: ${nameOf(meta.from)} → ${nameOf(meta.to)} · ${actorName}${note}`;
+    default: return null;
+  }
+}
+
 function notifText(n, t, actorName, topicName, nameOf) {
   const label = t ? `${t.id} ${t.title}` : '';
   switch (n.type) {
@@ -107,7 +125,12 @@ export function mapData(raw, meId) {
     if (m.kind === 'task_created') return { ...base, kind: 'created', text: '', refId: m.ref_task_id ? keyOf[m.ref_task_id] : null };
     if (m.kind === 'system') {
       const ref = m.ref_task_id ? tasks[keyOf[m.ref_task_id]] : null;
-      return { ...base, kind: 'system', event: m.meta.event, text: systemText(m.meta || {}, ref, nameOf(m.author_id), nameOf) };
+      const meta = m.meta || {};
+      return {
+        ...base, kind: 'system', event: meta.event, refId: ref ? ref.id : null,
+        text: systemText(meta, ref, nameOf(m.author_id), nameOf),
+        short: ref ? systemShort(meta, nameOf(m.author_id), nameOf) : null,
+      };
     }
     return { ...base, kind: 'msg', text: m.body, edited: !!m.edited_at, deleted: !!m.deleted_at };
   });

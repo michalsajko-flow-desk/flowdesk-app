@@ -44,6 +44,7 @@ echo "✓ fáza 2: správa s @zmienkou → notifikácia, cudzia téma zakázaná
 $PSQL "psql -q -v ON_ERROR_STOP=1 -d fd_test -f $TMP/phase3.sql" 2>"$TMP/err" | grep -q 'phase3 ok' || { cat "$TMP/err"; exit 1; }
 echo "✓ fáza 3: úloha zo správy, kľúče FD-n / FD-n.1, vlastník musí byť člen, podúlohy len vlastník, termín (kto smie, stopa, notifikácia)"
 node test/parse.test.mjs >/dev/null && echo "✓ rozbor riadku „+ názov @meno termín“"
+node test/timeline.test.mjs >/dev/null && echo "✓ prehľadný chat: zlúčenie udalostí, zbalenie uzavretých úloh, drobné zmeny, „Len správy“"
 $PSQL "psql -q -v ON_ERROR_STOP=1 -d fd_test -f $TMP/phase4.sql" 2>"$TMP/err" | grep -q 'phase4 ok' || { cat "$TMP/err"; exit 1; }
 echo "✓ fáza 4: hotovo → kontrola → vrátenie s dôvodom → uzavretie s 👏, OPEN_SUBTASKS, vlastná úloha bez 👏, zakladateľ zastúpi, notifikácie (aj tichá 👏, nikto o vlastnej akcii)"
 $PSQL "psql -q -v ON_ERROR_STOP=1 -d fd_test -f $TMP/phase7.sql" 2>"$TMP/err" | grep -q 'phase7 ok' || { cat "$TMP/err"; exit 1; }

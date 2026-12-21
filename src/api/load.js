@@ -8,7 +8,7 @@ const must = ({ data, error }, what) => {
 };
 
 export async function fetchAll() {
-  const [profiles, projects, projectMembers, invites, components, topics, members, tasks, messages, notifications, reads] = await Promise.all([
+  const [profiles, projects, projectMembers, invites, components, topics, members, tasks, messages, notifications, reads, attachments] = await Promise.all([
     supabase.from('profiles').select('id, email, display_name, color'),
     supabase.from('projects').select('id, name, key_prefix').order('created_at'),
     supabase.from('project_members').select('project_id, user_id, role'),
@@ -21,6 +21,8 @@ export async function fetchAll() {
     supabase.from('messages').select('id, topic_id, task_id, ref_task_id, author_id, kind, body, meta, created_at, edited_at, deleted_at').order('created_at').limit(5000),
     supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(200),
     supabase.from('topic_reads').select('topic_id, last_read_at'),
+    // migration 007; before it runs the table is missing → no attachments, the app still works
+    supabase.from('attachments').select('id, message_id, topic_id, path, thumb_path, name, mime, size, width, height, created_by, created_at').order('created_at').limit(5000),
   ]);
   return {
     profiles: must(profiles, 'profily'),
@@ -34,6 +36,7 @@ export async function fetchAll() {
     messages: must(messages, 'správy'),
     notifications: must(notifications, 'notifikácie'),
     reads: must(reads, 'prečítané témy'),
+    attachments: attachments.error ? [] : attachments.data,
   };
 }
 

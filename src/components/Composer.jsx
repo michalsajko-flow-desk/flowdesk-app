@@ -1,12 +1,40 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { uname } from '../lib/people.js';
+import { ACCEPT, MAX_FILES, prepareFile } from '../lib/files.js';
 import { Avatar, Icon, StatusPill } from './ui.jsx';
+import { PendingFiles } from './Files.jsx';
 
 /* ---------- composer ---------- */
-export default function Composer({ members, taskList, draft, setDraft, onSend, context, contextFixed, onClearContext, placeholder, disabled, inputRef }) {
+// allowFiles: 📎 (one button – on a phone it offers the camera, photo library and files)
+// onSend(text, files, onStep) → true (clear) | false (keep) | Promise of that (while uploading)
+export default function Composer({ members, taskList, draft, setDraft, onSend, context, contextFixed, onClearContext, placeholder, disabled, inputRef, allowFiles, onFileError }) {
   const [caret, setCaret] = useState(0);
   const [sel, setSel] = useState(0);
   const [dismissed, setDismissed] = useState(false);
+  const [files, setFiles] = useState([]);           // { key, name, status: 'prep' | 'ready', item }
+  const [sending, setSending] = useState(null);     // progress text while uploading
+  const fileInput = useRef(null);
+
+  const addFiles = list => {
+    const picked = Array.from(list || []);
+    if (!picked.length) return;
+    const room = MAX_FILES - files.length;
+    if (picked.length > room) onFileError && onFileError(`Naraz sa dá poslať najviac ${MAX_FILES} príloh.`);
+    for (const file of picked.slice(0, Math.max(0, room))) {
+      const key = Math.random().toString(36).slice(2);
+      setFiles(f => [...f, { key, name: file.name, status: 'prep' }]);
+      prepareFile(file)
+        .then(item => setFiles(f => f.map(x => (x.key === key ? { ...x, status: 'ready', item, name: item.name } : x))))
+        .catch(e => { setFiles(f => f.filter(x => x.key !== key)); onFileError && onFileError(e.message); });
+    }
+  };
+  const removeFile = key => setFiles(f => {
+    const gone = f.find(x => x.key === key);
+    if (gone && gone.item && gone.item.preview) URL.revokeObjectURL(gone.item.preview);
+    return f.filter(x => x.key !== key);
+  });
+  const clearFiles = () => setFiles(f => { f.forEach(x => x.item && x.item.preview && URL.revokeObjectURL(x.item.preview)); return []; });
+  const preparing = files.some(f => f.status === 'prep');
 
   const trig = useMemo(() => {
     const before = draft.slice(0, caret);
@@ -50,7 +78,15 @@ export default function Composer({ members, taskList, draft, setDraft, onSend, c
     setDraft(nt); setDismissed(false); setCaretTo(pre.length + (needSpace ? 1 : 0) + 1);
   };
 
-  const send = () => { if (onSend(draft)) { setDraft(''); setCaret(0); } };
+  const send = () => {
+    if (sending || preparing) return;
+    const ready = files.map(f => f.item);
+    const r = onSend(draft, ready, (i, n) => setSending(n > 1 ? `Nahrávam ${i}/${n}…` : 'Nahrávam…'));
+    if (r && typeof r.then === 'function') {
+      setSending('Nahrávam…');
+      r.then(ok => { if (ok) { setDraft(''); setCaret(0); clearFiles(); } }).finally(() => setSending(null));
+    } else if (r) { setDraft(''); setCaret(0); clearFiles(); }
+  };
 
   const onKeyDown = e => {
     if (items.length) {
@@ -64,7 +100,9 @@ export default function Composer({ members, taskList, draft, setDraft, onSend, c
   };
 
   return (
-    <div className={`composer ${disabled ? 'is-disabled' : ''}`}>
+    <div className={`composer ${disabled ? 'is-disabled' : ''}`}
+      onDragOver={allowFiles ? e => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault(); } : undefined}
+      onDrop={allowFiles ? e => { if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } } : undefined}>
       {items.length > 0 && (
         <div className="suggest" role="listbox">
           <div className="suggest-head">{trig.ch === '@' ? 'Členovia témy' : 'Úlohy v téme'}</div>
@@ -87,6 +125,8 @@ export default function Composer({ members, taskList, draft, setDraft, onSend, c
           {!contextFixed && <span className="hint">Správy idú k úlohe · Esc zruší</span>}
         </div>
       )}
+      <PendingFiles items={files} onRemove={removeFile} disabled={!!sending} />
+      {sending && <div className="upload-state">{sending}</div>}
       <div className="composer-box">
         <textarea
           ref={inputRef} rows={1} value={draft} disabled={disabled} placeholder={placeholder}
@@ -94,12 +134,19 @@ export default function Composer({ members, taskList, draft, setDraft, onSend, c
           onKeyDown={onKeyDown}
           onKeyUp={e => { if (!['ArrowUp', 'ArrowDown'].includes(e.key)) setCaret(e.target.selectionStart); }}
           onClick={e => setCaret(e.target.selectionStart)}
+          onPaste={allowFiles ? e => { const fl = e.clipboardData && e.clipboardData.files; if (fl && fl.length) { e.preventDefault(); addFiles(fl); } } : undefined}
         />
         <div className="composer-tools">
+          {allowFiles && (
+            <>
+              <button title="Priložiť súbor alebo fotku" aria-label="Priložiť súbor alebo fotku" disabled={disabled || !!sending} onClick={() => fileInput.current && fileInput.current.click()}><Icon name="clip" size={17} /></button>
+              <input ref={fileInput} type="file" multiple accept={ACCEPT} hidden onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
+            </>
+          )}
           <button title="Označiť člena" onClick={() => insertChar('@')}>@</button>
           <button title="Odkaz na úlohu" onClick={() => insertChar('#')}>#</button>
           <button title={contextFixed ? 'Nová podúloha' : 'Nová úloha'} onClick={() => insertChar('+')}>+</button>
-          <button className="send" title="Odoslať (Enter)" onClick={send} disabled={disabled}><Icon name="send" size={16} /></button>
+          <button className="send" title="Odoslať (Enter)" onClick={send} disabled={disabled || !!sending || preparing}><Icon name="send" size={16} /></button>
         </div>
       </div>
     </div>

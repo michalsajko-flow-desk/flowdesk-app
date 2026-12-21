@@ -1,6 +1,7 @@
 // Writes. Everything except "read" markers goes through RPC functions in the database,
 // which enforce the rules, write the system trail and create notifications.
 import { supabase } from '../lib/supabase.js';
+import { safeName } from '../lib/files.js';
 
 // Database error → understandable message (RPCs raise Slovak texts already)
 export function errText(error) {
@@ -100,3 +101,74 @@ export const reopenTask = (taskUuid, reason) => call('reopen_task', { p_task: ta
 export const withdrawReview = taskUuid => call('withdraw_review', { p_task: taskUuid });
 
 export const updateProfile = (name, color) => call('update_profile', { p_name: name, p_color: color });
+
+// ---------- migration 007: attachments ----------
+const BUCKET = 'attachments';
+
+// Uploads prepared files (lib/files.js prepareFile) and posts one message with them to the task chat.
+// onStep(i, total) reports progress. If posting fails, the uploaded files are removed again.
+export async function postFiles(topicId, taskUuid, body, mentionIds, items, onStep = () => {}) {
+  const store = supabase.storage.from(BUCKET);
+  const uploaded = [];
+  const files = [];
+  try {
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      onStep(i + 1, items.length);
+      const dir = `${topicId}/${it.id}/`;
+      const path = dir + safeName(it.name);
+      const { error } = await store.upload(path, it.file, { contentType: it.mime, upsert: false, cacheControl: '31536000' });
+      if (error) throw new Error(`${it.name}: ${uploadErr(error)}`);
+      uploaded.push(path);
+      let thumb = null;
+      if (it.thumb) {
+        const { error: e2 } = await store.upload(dir + 'thumb.jpg', it.thumb, { contentType: 'image/jpeg', upsert: false, cacheControl: '31536000' });
+        if (!e2) { thumb = dir + 'thumb.jpg'; uploaded.push(thumb); }
+      }
+      files.push({ id: it.id, path, thumb, name: it.name, width: it.width || null, height: it.height || null });
+    }
+    return await call('post_files', { p_topic: topicId, p_task: taskUuid, p_body: body || '', p_mentions: mentionIds || [], p_files: files });
+  } catch (e) {
+    if (uploaded.length) store.remove(uploaded).catch(() => {});
+    throw e;
+  }
+}
+
+function uploadErr(error) {
+  const m = (error && (error.message || error.error)) || '';
+  if (/exceeded|too large|413/i.test(m)) return 'súbor je väčší ako 10 MB';
+  if (/mime|type/i.test(m)) return 'tento typ súboru sa nedá priložiť';
+  if (/row-level|security|403|unauthorized/i.test(m)) return 'do tejto témy nemôžeš nahrávať';
+  return errText(error);
+}
+
+// after deleting own message: remove its files from storage (best effort – the database rows are gone already)
+export async function removeFiles(files) {
+  const paths = files.flatMap(f => [f.path, f.thumb].filter(Boolean));
+  if (paths.length) await supabase.storage.from(BUCKET).remove(paths).catch(() => {});
+}
+
+// Signed links (private bucket), cached until shortly before they expire.
+const urlCache = new Map(); // key → { url, exp }
+const TTL = 3600;
+export async function signedUrls(paths, download = false) {
+  const now = Date.now();
+  const key = p => (download ? 'dl:' : '') + p;
+  const need = [...new Set(paths)].filter(p => { const c = urlCache.get(key(p)); return !c || c.exp < now + 60000; });
+  if (need.length) {
+    const store = supabase.storage.from(BUCKET);
+    if (download) {
+      // one by one: the download name differs per file
+      await Promise.all(need.map(async p => {
+        const { data } = await store.createSignedUrl(p, TTL, { download: download === true ? true : download[p] || true });
+        if (data && data.signedUrl) urlCache.set(key(p), { url: data.signedUrl, exp: now + TTL * 1000 });
+      }));
+    } else {
+      const { data } = await store.createSignedUrls(need, TTL);
+      for (const r of data || []) if (r.signedUrl) urlCache.set(key(r.path), { url: r.signedUrl, exp: now + TTL * 1000 });
+    }
+  }
+  const out = {};
+  for (const p of paths) { const c = urlCache.get(key(p)); if (c) out[p] = c.url; }
+  return out;
+}

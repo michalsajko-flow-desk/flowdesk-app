@@ -6,6 +6,7 @@ import {
   createProject, renameProject, inviteMember, revokeInvite, setMemberRole, removeProjectMember,
   createComponent, renameComponent, moveComponent, deleteComponent, updateTopic, archiveTopic, deleteTopic,
   editMessage, deleteMessage, renameTask, reassignTask, cancelTask, reopenTask, withdrawReview, updateProfile,
+  postFiles, removeFiles,
 } from './api/actions.js';
 import { useViewportVars } from './hooks/useViewportVars.js';
 import { useLiveData } from './hooks/useLiveData.js';
@@ -14,6 +15,7 @@ import { uname, projectPeople } from './lib/people.js';
 import { STATUS_ORDER, byKey, rootId, childrenOf, closerOf, plural, buildTimeline, parseTaskLine, whenLabel, isOpen, isDone } from './lib/format.js';
 import { Avatar, StatusPill, StatusDot, Icon, RichText, Modal } from './components/ui.jsx';
 import Composer from './components/Composer.jsx';
+import { FileList, PhotoViewer } from './components/Files.jsx';
 import { TopicModal, MembersModal, ReturnModal, TopicEditModal, DeleteTopicModal, TextModal, ReassignModal } from './components/modals.jsx';
 import { ProjectModal, NewProjectModal, ProfileModal } from './components/settings.jsx';
 import Login from './Login.jsx';
@@ -103,6 +105,8 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
   const [dueEdit, setDueEdit] = useState(null);     // task key whose due date is being edited
   const [celebrate, setCelebrate] = useState(null); // { kind: 'review' | 'closed', text }
   const [panelId, setPanelId] = useState(null);
+  const [viewer, setViewer] = useState(null);       // attachment shown full size
+  const closeViewer = useCallback(() => setViewer(null), []);
   const [ctxId, setCtxId] = useState(null);
   const [draft, setDraft] = useState('');
   const [panelDraft, setPanelDraft] = useState('');
@@ -249,11 +253,12 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
   const findMember = (name, members) => members.find(id => uname(id).toLowerCase() === name.toLowerCase());
 
   // parses a composer line; returns true when the draft can be cleared
-  function handleSend(raw, ctx, inPanel) {
+  function handleSend(raw, ctx, inPanel, files = [], onStep) {
     const text = raw.trim();
-    if (!text) return false;
+    if (!text && !files.length) return false;
     if (!isMember) { toast('Nie si členom tejto témy.', 'warn'); return false; }
     if (topic.archived) { toast('Téma je archivovaná – najprv ju obnov.', 'warn'); return false; }
+    if (files.length) return sendFiles(text, ctx, files, onStep);
     const parsed = parseTaskLine(text);
     if (parsed) return handleCreate(parsed, text, ctx, inPanel);
     if (/^(\/hotovo|✅)/i.test(text)) {
@@ -299,6 +304,20 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
       .finally(() => setTimeout(() => setPending(p => p.filter(x => x.id !== temp.id)), 1500));
     return true;
   }
+  // message with attachments → always to a task chat (the text is sent as is, no commands)
+  function sendFiles(text, ctx, files, onStep) {
+    const task = ctx ? data.tasks[ctx] : null;
+    if (!task) { toast('Prílohu pridáš v úlohe – otvor ju alebo ju vyber cez #.', 'warn'); return false; }
+    const mentions = [];
+    for (const mm of text.matchAll(/@([\p{L}]+)/gu)) {
+      const u = findMember(mm[1], topic.members);
+      if (u && !mentions.includes(u)) mentions.push(u);
+    }
+    return postFiles(topic.id, task.uuid, text, mentions, files, onStep)
+      .then(() => { reload(); return true; })
+      .catch(e => { toast(`Príloha sa neodoslala: ${e.message}`, 'warn'); return false; });
+  }
+
   // "+ názov @meno termín" → task (main chat) or subtask (panel, only the task owner)
   function handleCreate({ title, who, due }, text, ctx, inPanel) {
     let owner = me;
@@ -481,7 +500,12 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
     const r = await run(() => editMessage(msgEdit.id, msgEdit.text.trim()));
     if (r) setMsgEdit(null);
   }
-  const doMsgDelete = id => run(() => deleteMessage(id), 'Správa zmazaná.').then(r => { if (r) setModal(null); });
+  const doMsgDelete = id => {
+    const msg = data.messages.find(x => x.id === id);
+    const files = (msg && msg.files) || [];
+    return run(async () => { await deleteMessage(id); await removeFiles(files); }, files.length ? 'Správa aj prílohy zmazané.' : 'Správa zmazaná.')
+      .then(r => { if (r) setModal(null); });
+  };
 
   async function doCreateTopic(name, comp, members) {
     setBusy(true);
@@ -682,7 +706,12 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
           <button className="btn btn-primary btn-sm" disabled={busy || !msgEdit.text.trim()} onClick={doMsgSave}>Uložiť</button></div>
       </div>
     );
-    else text = <div className="msg-text"><RichText text={m.text} tasks={data.tasks} onTask={openTask} />{m.edited && <span className="edited"> (upravené)</span>}</div>;
+    else text = (
+      <>
+        {(m.text || m.edited) && <div className="msg-text"><RichText text={m.text} tasks={data.tasks} onTask={openTask} />{m.edited && <span className="edited"> (upravené)</span>}</div>}
+        <FileList files={m.files || []} onPhoto={setViewer} />
+      </>
+    );
     return (
       <div className={`msg ${cont ? 'is-cont' : ''} ${dim ? 'is-dim' : ''} ${m.pending ? 'is-pending' : ''} ${mine ? 'has-more' : ''}`}>
         {cont ? <span className="av-space" /> : <Avatar id={m.author} />}
@@ -946,7 +975,8 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
                 members={memberIds} taskList={topicTasks} draft={draft} setDraft={setDraft} inputRef={mainInput}
                 context={ctxTask} onClearContext={() => setCtxId(null)} disabled={!CAN_MESSAGE}
                 placeholder={ctxTask ? `Píšeš k ${ctxTask.id}…` : 'Napíš správu…'}
-                onSend={txt => handleSend(txt, ctxId, false)}
+                allowFiles={!!ctxTask && isOpen(ctxTask)} onFileError={m => toast(m, 'warn')}
+                onSend={(txt, files, step) => handleSend(txt, ctxId, false, files, step)}
               />
             ) : (
               <div className="readonly">Nie si členom tejto témy, môžeš ju len čítať.</div>
@@ -990,6 +1020,7 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
         const t = panelTask;
         const kids = childrenOf(data, t.id);
         const conv = [...data.messages, ...pending].filter(m => m.topicId === t.topicId && m.taskId === t.id);
+        const panelFiles = conv.flatMap(m => m.files || []).reverse();   // newest first
         const closer = closerOf(t, data);
         const canAddSub = CAN_TASKS && t.owner === me && isOpen(t) && canWrite;
         return (
@@ -1041,6 +1072,13 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
                 ))}
               </div>
 
+              {panelFiles.length > 0 && (
+                <>
+                  <div className="sec-head"><span>Prílohy ({panelFiles.length})</span></div>
+                  <FileList files={panelFiles} onPhoto={setViewer} compact />
+                </>
+              )}
+
               <div className="sec-head"><span>Konverzácia</span></div>
               <div className="conv">
                 {conv.length === 0 && <div className="muted small">Zatiaľ bez správ.</div>}
@@ -1056,7 +1094,10 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
                       <Avatar id={m.author} size={24} />
                       <div><div className="msg-meta"><b>{uname(m.author)}</b> <span className="muted">{m.time}</span></div>
                         {m.deleted ? <div className="msg-text msg-deleted">Správa bola zmazaná.</div>
-                          : <div className="msg-text"><RichText text={m.text} tasks={data.tasks} onTask={openTask} />{m.edited && <span className="edited"> (upravené)</span>}</div>}</div>
+                          : <>
+                            {(m.text || m.edited) && <div className="msg-text"><RichText text={m.text} tasks={data.tasks} onTask={openTask} />{m.edited && <span className="edited"> (upravené)</span>}</div>}
+                            <FileList files={m.files || []} onPhoto={setViewer} />
+                          </>}</div>
                     </div>
                   );
                 })}
@@ -1067,12 +1108,15 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
                 members={memberIds} taskList={topicTasks} draft={panelDraft} setDraft={setPanelDraft} inputRef={panelInput}
                 context={t} contextFixed disabled={!CAN_MESSAGE}
                 placeholder={`Napíš k ${t.id}…`}
-                onSend={txt => handleSend(txt, t.id, true)}
+                allowFiles onFileError={m => toast(m, 'warn')}
+                onSend={(txt, files, step) => handleSend(txt, t.id, true, files, step)}
               />
             )}
           </aside>
         );
       })()}
+
+      {viewer && <PhotoViewer file={viewer} onClose={closeViewer} />}
 
       {/* ---------- modals ---------- */}
       {modal && modal.type === 'return' && data.tasks[modal.id] && (
@@ -1146,7 +1190,7 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
       )}
       {modal && modal.type === 'deleteMsg' && (
         <Modal onClose={() => setModal(null)} title="Zmazať správu?">
-          <p>V chate ostane len poznámka „Správa bola zmazaná“.</p>
+          <p>V chate ostane len poznámka „Správa bola zmazaná“.{(() => { const mm = data.messages.find(x => x.id === modal.id); const n = mm && mm.files ? mm.files.length : 0; return n ? ` Zmaže sa aj ${n} ${plural(n, 'príloha', 'prílohy', 'príloh')}.` : ''; })()}</p>
           <div className="modal-actions"><button className="btn" onClick={() => setModal(null)}>Zrušiť</button>
             <button className="btn btn-danger" disabled={busy} onClick={() => doMsgDelete(modal.id)}>Zmazať</button></div>
         </Modal>

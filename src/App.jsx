@@ -27,7 +27,7 @@ const CAN_TASKS = true;     // phase 3: + task / subtask, due date
 const CAN_STATES = true;    // phase 4: done, close, return
 const SOON = { tasks: 'Vytváranie úloh príde vo fáze 3.', states: 'Hotovo, uzavretie a vrátenie prídu vo fáze 4.' };
 
-const HELP_KEY = 'fd-help-seen-v3';
+const HELP_KEY = 'fd-help-seen-v4';
 const PROJECT_KEY = 'cd-project';
 const FEED_KEY = 'cd-feed-mode';
 const savedFeedMode = () => { try { return localStorage.getItem(FEED_KEY) === 'messages' ? 'messages' : 'all'; } catch (e) { return 'all'; } };
@@ -1197,24 +1197,28 @@ export function Workspace({ data, setData, reload = () => {}, live = 'live', sta
       )}
       {modal && modal.type === 'help' && (
         <Modal wide onClose={() => { setModal(null); setHelpSeen(); }} title={`Ako funguje ${APP_NAME}`}>
+          <p><b>{APP_NAME}</b> je chat tímu, v ktorom sa z vety stane úloha. Úlohu uzatvára ten, kto ju zadal.</p>
           <ol className="steps">
-            <li><b>Témy</b> vľavo sú hlavné chaty. Vidíš len tie, v ktorých si členom.</li>
-            <li>V lište pod názvom témy sú jej <b>úlohy</b>. Ťuknutím otvoríš panel úlohy s podúlohami a konverzáciou, ostatné správy sa stlmia (fokus). Číslo vľavo (napr. 1/3) je pokrok témy.</li>
-            <li><b>Moje úlohy</b> vľavo dole: čo riešiš, čo čaká na tvoju kontrolu, čo ti vrátili a na čo čakáš.</li>
-            <li><b>Uzatvára ten, kto zadal:</b> riešiteľ označí Hotovo → úloha ide na kontrolu zadávateľovi, ten ju uzavrie (riešiteľ dostane 👏) alebo vráti s dôvodom – tomu istému alebo inému členovi. Zakladateľ témy môže zastúpiť.</li>
-            <li><b>Zvonček</b> ukazuje, čo sa týka teba: označenie, priradenie, správa k tvojej úlohe, úloha na tvoju kontrolu, vrátenie, zmena termínu. 👏 príde potichu.</li>
-            <li><b>Menu ⋯</b> pri úlohe: premenovať, odovzdať inému, stiahnuť z kontroly, zrušiť (už netreba) alebo znovu otvoriť – ponúkne len to, čo smieš. Pri vlastnej správe ⋯ → upraviť / zmazať.</li>
-            <li><b>Projekty</b> prepneš vľavo hore. ⚙ otvorí nastavenia projektu: členovia a pozvánky, komponenty, archív tém. Pozývať ľudí a spravovať komponenty môže admin projektu.</li>
-            <li>Na mobile si aplikáciu pridaj na plochu: Safari → Zdieľať → <b>Pridať na plochu</b> (Android: menu → Inštalovať aplikáciu).</li>
+            <li><b>Píš v téme.</b> Téma je spoločný chat k jednej veci. Vidíš len témy, v ktorých si členom.</li>
+            <li><b>Zadaj úlohu priamo v chate:</b> <code>+ názov @meno pi</code>. Úloha sa objaví v lište pod názvom témy. Ťuknutím otvoríš jej panel s podúlohami a diskusiou.</li>
+            <li><b>Riešiteľ dokončí, zadávateľ uzavrie.</b> Riešiteľ označí Hotovo a úloha ide na kontrolu zadávateľovi. Ten ju uzavrie 👏 alebo vráti s dôvodom.</li>
           </ol>
+          <p><b>Kde čo nájdeš</b></p>
+          <ul>
+            <li><b>Moje úlohy:</b> čo riešiš a čo ti vrátili</li>
+            <li><b>Na moju kontrolu:</b> úlohy, ktoré čakajú na tvoje uzavretie</li>
+            <li><b>Zvonček:</b> označenia, nové úlohy a vrátenia</li>
+            <li><b>⋯ pri úlohe:</b> premenovať, odovzdať inému, zrušiť alebo znovu otvoriť</li>
+            <li><b>⚙ vľavo hore:</b> členovia, pozvánky a komponenty projektu</li>
+          </ul>
           <table className="cheat"><tbody>
-            <tr><td><code>@</code></td><td>označí člena témy, dostane notifikáciu</td></tr>
+            <tr><td><code>@meno</code></td><td>označí člena témy</td></tr>
             <tr><td><code>#</code></td><td>odkaz na úlohu</td></tr>
             <tr><td><code>+ názov @meno pi</code></td><td>nová úloha (v paneli podúloha); termín: dnes, zajtra, po–ne, 20.11.</td></tr>
-            <tr><td><code>/hotovo</code></td><td>riešiteľ: pošle na kontrolu · zadávateľ: uzavrie (<code>/hotovo vďaka, super</code> pridá poznámku k 👏)</td></tr>
-            <tr><td><code>↩ @meno dôvod</code></td><td>vráti položku na kontrole (alebo <code>/vrat</code>)</td></tr>
-            <tr><td><code>Esc</code></td><td>zruší lepkavý kontext úlohy</td></tr>
+            <tr><td><code>/hotovo</code></td><td>pošle na kontrolu alebo uzavrie</td></tr>
+            <tr><td><code>↩ @meno dôvod</code></td><td>vráti úlohu s dôvodom</td></tr>
           </tbody></table>
+          <p className="muted small">📱 Na mobile: Safari → Zdieľať → Pridať na plochu (Android: menu → Inštalovať aplikáciu).</p>
           <div className="modal-actions"><button className="btn btn-primary" onClick={() => { setModal(null); setHelpSeen(); }}>Rozumiem</button></div>
         </Modal>
       )}

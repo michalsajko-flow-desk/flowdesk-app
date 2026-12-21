@@ -136,6 +136,7 @@ export async function postFiles(topicId, taskUuid, body, mentionIds, items, onSt
 
 function uploadErr(error) {
   const m = (error && (error.message || error.error)) || '';
+  if (/bucket not found/i.test(m)) return 'prílohy ešte nie sú zapnuté – v Supabase treba spustiť migráciu 007_prilohy.sql';
   if (/exceeded|too large|413/i.test(m)) return 'súbor je väčší ako 10 MB';
   if (/mime|type/i.test(m)) return 'tento typ súboru sa nedá priložiť';
   if (/row-level|security|403|unauthorized/i.test(m)) return 'do tejto témy nemôžeš nahrávať';

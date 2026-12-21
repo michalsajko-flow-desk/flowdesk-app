@@ -119,6 +119,15 @@ export function mapData(raw, meId) {
     };
   }
 
+  // attachments grouped by message, in upload order
+  const filesOf = {};
+  for (const a of raw.attachments || []) {
+    (filesOf[a.message_id] = filesOf[a.message_id] || []).push({
+      id: a.id, path: a.path, thumb: a.thumb_path, name: a.name, mime: a.mime, size: Number(a.size) || 0,
+      width: a.width, height: a.height, by: a.created_by,
+    });
+  }
+
   const messages = raw.messages.map(m => {
     const at = new Date(m.created_at).getTime();
     const base = { id: m.id, topicId: m.topic_id, author: m.author_id, at, time: timeOf(at), taskId: m.task_id ? keyOf[m.task_id] || null : null };
@@ -132,7 +141,7 @@ export function mapData(raw, meId) {
         short: ref ? systemShort(meta, nameOf(m.author_id), nameOf) : null,
       };
     }
-    return { ...base, kind: 'msg', text: m.body, edited: !!m.edited_at, deleted: !!m.deleted_at };
+    return { ...base, kind: 'msg', text: m.body, edited: !!m.edited_at, deleted: !!m.deleted_at, files: m.deleted_at ? [] : filesOf[m.id] || [] };
   });
 
   const notifications = raw.notifications.map(n => {

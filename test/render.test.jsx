@@ -65,3 +65,25 @@ if (!renderToString(<Workspace data={empty} setData={() => {}} session={{ user: 
   r(<Workspace data={d2} setData={noop} session={{ user: { id: raw.me, email: 'x@y.sk' } }} />);
   console.log('✓ render obrazoviek 006 (nastavenia projektu, pozvánky, komponenty, archív, nový projekt, profil, úprava/zmazanie témy, odovzdanie úlohy, zrušená úloha, archivovaná téma)');
 }
+
+// migration 007: a message with a PDF and a photo renders in the chat (links are signed later, in the browser)
+{
+  const raw = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+  const shared = raw.topics.find(t => t.name === 'Ukážka – spoločná téma');
+  const task = raw.tasks.find(t => t.topic_id === shared.id && !t.parent_id);
+  const msg = { id: '00000000-0000-4000-8000-0000000000aa', topic_id: shared.id, task_id: task.id, ref_task_id: null, author_id: raw.me,
+    kind: 'msg', body: '', meta: {}, created_at: new Date().toISOString(), edited_at: null, deleted_at: null };
+  const att = (id, name, mime, thumb) => ({ id, message_id: msg.id, topic_id: shared.id, path: `${shared.id}/${id}/${name}`, thumb_path: thumb ? `${shared.id}/${id}/thumb.jpg` : null,
+    name, mime, size: 123456, width: thumb ? 1600 : null, height: thumb ? 1200 : null, created_by: raw.me, created_at: msg.created_at });
+  const raw3 = { ...raw, messages: [...raw.messages, msg],
+    attachments: [att('00000000-0000-4000-8000-0000000000b1', 'faktura.pdf', 'application/pdf'), att('00000000-0000-4000-8000-0000000000b2', 'foto.jpg', 'image/jpeg', true)] };
+  const d3 = mapData(raw3, raw3.me); setPeople(d3.people);
+  const m3 = d3.messages.find(m => m.id === msg.id);
+  if (m3.files.length !== 2) throw new Error('prílohy sa nenamapovali na správu');
+  const html = renderToString(<Workspace data={d3} setData={() => {}} session={{ user: { id: raw.me, email: 'x@y.sk' } }} />);
+  for (const must of ['faktura.pdf', '121 kB', 'file-photo', 'PDF']) if (!html.includes(must)) throw new Error(`príloha v chate: chýba ${must}`);
+  // deleted message shows no files
+  const d4 = mapData({ ...raw3, messages: raw3.messages.map(m => (m.id === msg.id ? { ...m, deleted_at: m.created_at } : m)) }, raw3.me);
+  if (d4.messages.find(m => m.id === msg.id).files.length) throw new Error('zmazaná správa má prílohy');
+  console.log('✓ render príloh (PDF + fotka v chate úlohy, zmazaná správa bez príloh)');
+}

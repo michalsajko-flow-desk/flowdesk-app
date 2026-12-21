@@ -38,6 +38,7 @@ export function Icon({ name, size = 16 }) {
     down: 'M6 9l6 6 6-6',
     archive: 'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
     chevron: 'M8 10l4 4 4-4',
+    clip: 'M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4L15.5 7.4',
   }[name];
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={name === 'more' ? 3.2 : 1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={p} /></svg>;
 }

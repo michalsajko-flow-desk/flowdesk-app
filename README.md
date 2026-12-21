@@ -12,6 +12,8 @@ supabase/001_schema.sql   schéma, RLS, RPC funkcie (spustiť raz na prázdnom p
 supabase/002_seed.sql     projekt Pilot, komponenty, pozvánky (e-maily nahradiť)
 supabase/006_beta.sql     beta: projekty, pozvánky z aplikácie, roly, komponenty, úpravy tém/úloh/správ, profil
 docs/faza-7-beta.md       čo prinieslo 006, poradie nasadenia, testovací zoznam
+supabase/007_prilohy.sql  prílohy k úlohám: bucket attachments, tabuľka, pravidlá úložiska, post_files
+docs/faza-8-prilohy.md    prílohy – nasadenie a testovací zoznam (iPhone, Android, PC)
 src/lib/supabase.js       klient Supabase (premenné VITE_*)
 src/Diag.jsx              /?diag – kontrola spojenia so Supabase
 src/App.jsx …             UI z prototypu (od fázy 1 sa delí na moduly)

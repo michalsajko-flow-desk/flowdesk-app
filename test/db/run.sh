@@ -8,10 +8,10 @@ cp test/db/*.sql supabase/*.sql "$TMP"/; chmod a+r "$TMP"/*
 PSQL="su postgres -c"
 pg_ctlcluster 16 main start 2>/dev/null || true
 $PSQL "psql -q -c 'drop database if exists fd_test' -c 'create database fd_test'" >/dev/null
-for f in supabase_shim 001_schema seed_local 003_demo_data 006_beta 006_beta 003_demo_data; do
+for f in supabase_shim 001_schema seed_local 003_demo_data 006_beta 006_beta 007_prilohy 007_prilohy 003_demo_data; do
   $PSQL "psql -q -v ON_ERROR_STOP=1 -d fd_test -f $TMP/$f.sql" >/dev/null 2>"$TMP/err" || { cat "$TMP/err"; exit 1; }
 done
-echo "✓ schéma, seed, ukážkové dáta a migrácia 006 na existujúcich dátach (2× – skripty sú opakovateľné)"
+echo "✓ schéma, seed, ukážkové dáta a migrácie 006 + 007 na existujúcich dátach (2× – skripty sú opakovateľné)"
 # uninvited e-mail must fail
 if $PSQL "psql -q -d fd_test -c \"insert into auth.users (email) values ('cudzi@example.com')\"" 2>/dev/null; then echo "✗ nepozvaný e-mail prešiel"; exit 1; fi
 echo "✓ nepozvaný e-mail sa nezaregistruje"
@@ -49,6 +49,8 @@ $PSQL "psql -q -v ON_ERROR_STOP=1 -d fd_test -f $TMP/phase4.sql" 2>"$TMP/err" | 
 echo "✓ fáza 4: hotovo → kontrola → vrátenie s dôvodom → uzavretie s 👏, OPEN_SUBTASKS, vlastná úloha bez 👏, zakladateľ zastúpi, notifikácie (aj tichá 👏, nikto o vlastnej akcii)"
 $PSQL "psql -q -v ON_ERROR_STOP=1 -d fd_test -f $TMP/phase7.sql" 2>"$TMP/err" | grep -q 'phase7 ok' || { cat "$TMP/err"; exit 1; }
 echo "✓ fáza 7 (006): pozvánky a registrácia, nový projekt, roly, komponenty, úprava/archív/zmazanie témy, odobratie z projektu, premenovanie/odovzdanie/zrušenie/znovuotvorenie/stiahnutie úlohy, úprava a zmazanie správy, profil"
+$PSQL "psql -q -v ON_ERROR_STOP=1 -d fd_test -f $TMP/phase8.sql" 2>"$TMP/err" | grep -q 'phase8 ok' || { cat "$TMP/err"; exit 1; }
+echo "✓ fáza 8 (007): prílohy – nahrávanie len členom aktívnej témy, post_files (úloha povinná, veľkosť a typ z úložiska, cudzí súbor nejde), notifikácia „📎“, čítanie len pripojených súborov, zmazanie správy zmaže prílohy"
 dump admin@example.com > "$TMP/admin.json"; dump tester@example.com > "$TMP/tester.json"
 $PSQL "psql -q -v ON_ERROR_STOP=1 -d fd_test -f $TMP/004_metrics.sql" >/dev/null 2>"$TMP/err" || { cat "$TMP/err"; exit 1; }
 $PSQL "psql -q -v ON_ERROR_STOP=1 -d fd_test -f $TMP/005_pozvanie.sql" >/dev/null 2>"$TMP/err" || { cat "$TMP/err"; exit 1; }
